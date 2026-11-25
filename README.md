@@ -46,6 +46,33 @@ which these jars keep as long as they keep the names Maven gives them.
 
 You then have to configure Log4j to include this appender (see configuration section below).
 
+### Snapshots
+
+Every push to `master` passing the code quality checks publishes its snapshot, under the version of its POM, to
+[GitHub Packages](https://github.com/chavaillaz/elasticsearch-log4j-appender/packages), for an application to try
+a change before its release. Maven downloads the latest build of that version once it looks for a newer one: once
+a day, or at every build run with `-U`. GitHub asks for a token to download from it, even for a public package: a
+personal access token (classic) with the `read:packages` scope, which goes in the settings of Maven
+(`~/.m2/settings.xml`) under the identifier of the repository the application declares:
+
+```xml
+<repository>
+    <id>github-elasticsearch-log4j-appender</id>
+    <url>https://maven.pkg.github.com/chavaillaz/elasticsearch-log4j-appender</url>
+    <releases>
+        <enabled>false</enabled>
+    </releases>
+</repository>
+```
+
+```xml
+<server>
+    <id>github-elasticsearch-log4j-appender</id>
+    <username>YOUR_GITHUB_USERNAME</username>
+    <password>YOUR_TOKEN</password>
+</server>
+```
+
 ## Configuration
 
 In the Log4j configuration file, add a new appender `ElasticsearchAppender` using package
@@ -177,7 +204,9 @@ the `clean` keeping the data of an earlier build out of it.
 A release is made by the maintainer, from a clean working tree: `sh release.sh` asks for the version, sets it
 in the POM, and pushes that commit as a tag of the same name, `master` keeping its snapshot version.
 Publishing a GitHub release for that tag then starts the [workflow](.github/workflows/maven-publish.yml)
-building, signing and publishing the artifacts to Maven Central.
+building, signing and publishing the artifacts to Maven Central, and publishing the JAR to GitHub Packages. The
+same workflow publishes the snapshot of `master` to GitHub Packages once the code quality checks pass on a push,
+and can be run by hand on a branch to publish the snapshot of that branch.
 The table at the top of this page lists every version released, a new major version pointing the rows of the
 one before to the README of its last release.
 
