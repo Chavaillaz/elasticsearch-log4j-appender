@@ -16,12 +16,15 @@ import co.elastic.clients.transport.rest5_client.Rest5ClientTransport;
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import co.elastic.clients.transport.rest5_client.low_level.Rest5ClientBuilder;
 import org.apache.hc.client5.http.ssl.DefaultClientTlsStrategy;
+import org.apache.hc.client5.http.ssl.HostnameVerificationPolicy;
+import org.apache.hc.client5.http.ssl.HttpsSupport;
 import org.apache.hc.client5.http.ssl.NoopHostnameVerifier;
 import org.apache.hc.client5.http.ssl.TrustAllStrategy;
 import org.apache.hc.core5.concurrent.DefaultThreadFactory;
 import org.apache.hc.core5.http.Header;
 import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.http.message.BasicHeader;
+import org.apache.hc.core5.http.nio.ssl.TlsStrategy;
 import org.apache.hc.core5.ssl.SSLContexts;
 import org.apache.hc.core5.util.Timeout;
 import org.jspecify.annotations.Nullable;
@@ -142,12 +145,10 @@ public final class ElasticsearchUtils {
                 // The timeout of the request applies over HTTP/1.1, the one of the connection over HTTP/2
                 .setRequestConfigCallback(request -> request.setResponseTimeout(timeout))
                 .setConnectionConfigCallback(connection -> connection.setSocketTimeout(timeout))
-                .setConnectionManagerCallback(connectionManager -> {
-                    connectionManager.setMaxConnPerRoute(connections).setMaxConnTotal(connections);
-                    if (sslContext != null) {
-                        connectionManager.setTlsStrategy(new DefaultClientTlsStrategy(sslContext, NoopHostnameVerifier.INSTANCE));
-                    }
-                })
+                .setConnectionManagerCallback(connectionManager -> connectionManager
+                        .setMaxConnPerRoute(connections)
+                        .setMaxConnTotal(connections)
+                        .setTlsStrategy(createTlsStrategy(sslContext)))
                 .setHttpClientConfigCallback(httpClient -> {
                     RequestCancellation.addTo(httpClient);
                     // Daemon threads, those of the builder keeping the JVM from exiting once main has returned
@@ -157,6 +158,29 @@ public final class ElasticsearchUtils {
                         httpClient.disableAutomaticRetries();
                     }
                 });
+    }
+
+    /**
+     * Creates the strategy opening the connections over TLS.
+     *
+     * @param sslContext The secure socket protocol implementation, used without verifying the host name, or
+     *                   {@code null} for the one of the JVM, verifying it
+     * @return The TLS strategy
+     * @throws IllegalStateException If the JDK cannot create the one of the JVM
+     */
+    private static TlsStrategy createTlsStrategy(@Nullable SSLContext sslContext) {
+        if (sslContext != null) {
+            // HttpClient alone verifies the host name, and accepts any, where the JDK would refuse another one
+            return new DefaultClientTlsStrategy(sslContext, HostnameVerificationPolicy.CLIENT, NoopHostnameVerifier.INSTANCE);
+        }
+        try {
+            // HttpClient verifies the host name rather than the JDK, which its versions 5.6 to 5.6.3 do not ask to
+            // (CVE-2026-71290), and which refuses any host with an underscore, whatever its certificate
+            return new DefaultClientTlsStrategy(SSLContext.getDefault(), HostnameVerificationPolicy.CLIENT,
+                    HttpsSupport.getDefaultHostnameVerifier());
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("No SSL context could be created", e);
+        }
     }
 
     /**
