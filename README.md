@@ -175,6 +175,16 @@ The appender reports its own failures, a transmission that failed or documents i
 status logger of Log4j2 rather than through a logger of its own, which would feed them back into the
 appender. The `status` attribute of the `Configuration` element shows them from the level it names.
 
+The logs of the client sending the documents would feed the appender the same way, each request logging what
+the next one sends. The appender leaves out the events below `INFO` of its loggers (`org.apache.hc`,
+`co.elastic.clients` and `jakarta.json`), those of an application using the same libraries included, along with
+those of the JDK about its connections, and from `INFO` on the ones about its own requests alone. Another
+appender of the same logger, such as the `Console` above, still gets them.
+
+At `DEBUG`, these logs hold the headers of each request, and with them the password or the API key of the
+appender, which versions before 4.1 sent to the index like any other event. Where one ran with the root logger
+at `DEBUG` or `TRACE`, replace these credentials: anyone who can read the index can read them.
+
 ## Contributing
 
 A feature request or a bug report is welcome as an issue, and a change as a pull request from a fork.

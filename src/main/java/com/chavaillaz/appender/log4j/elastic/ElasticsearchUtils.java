@@ -32,6 +32,12 @@ import com.chavaillaz.appender.DeliveryOptions;
  */
 public final class ElasticsearchUtils {
 
+    /**
+     * The start of the name of the threads of a client, by which the appender knows what its own one logs. Those
+     * of the appender for OpenSearch start alike, for neither to send what the client of the other logs.
+     */
+    static final String THREAD_PREFIX = "log-delivery-client-";
+
     private ElasticsearchUtils() {
         // Static methods only
     }
@@ -142,7 +148,7 @@ public final class ElasticsearchUtils {
                 .setHttpClientConfigCallback(httpClient -> {
                     RequestCancellation.addTo(httpClient);
                     // Daemon threads, those of the builder keeping the JVM from exiting once main has returned
-                    httpClient.setThreadFactory(new DefaultThreadFactory("elasticsearch-rest-client", true));
+                    httpClient.setThreadFactory(new DefaultThreadFactory(THREAD_PREFIX + "elasticsearch", true));
                     if (timeout.isEnabled()) {
                         // The library sends a refused request again, which a response timeout has the client do too
                         httpClient.disableAutomaticRetries();
