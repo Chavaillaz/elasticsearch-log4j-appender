@@ -11,6 +11,7 @@ import javax.net.ssl.SSLContext;
 
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient;
 import co.elastic.clients.json.jackson.Jackson3JsonpMapper;
+import co.elastic.clients.transport.instrumentation.NoopInstrumentation;
 import co.elastic.clients.transport.rest5_client.Rest5ClientTransport;
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import co.elastic.clients.transport.rest5_client.low_level.Rest5ClientBuilder;
@@ -98,13 +99,15 @@ public final class ElasticsearchUtils {
 
     /**
      * Creates a new asynchronous Elasticsearch client sending its requests through the given REST client, and
-     * mapping the documents to JSON with Jackson.
+     * mapping the documents to JSON with Jackson. Its requests are not traced with OpenTelemetry, as they are by
+     * default: taking the global instance while logging starts would keep the application from registering its own.
      *
      * @param restClient The REST client to use
      * @return The Elasticsearch client with the given configuration
      */
     public static ElasticsearchAsyncClient createClient(Rest5Client restClient) {
-        return new ElasticsearchAsyncClient(new Rest5ClientTransport(restClient, new Jackson3JsonpMapper()));
+        return new ElasticsearchAsyncClient(new Rest5ClientTransport(restClient, new Jackson3JsonpMapper(), null,
+                NoopInstrumentation.INSTANCE));
     }
 
     /**

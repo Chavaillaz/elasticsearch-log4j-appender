@@ -9,6 +9,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.stream.Stream;
 
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient;
+import io.opentelemetry.api.GlobalOpenTelemetry;
 import org.apache.hc.core5.util.Timeout;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
@@ -36,6 +37,22 @@ class ElasticsearchUtilsTest {
             // Then
             assertThat(client).isNotNull();
         }
+    }
+
+    @Test
+    @DisplayName("Leaves it to the application to register OpenTelemetry")
+    void testOpenTelemetryIsLeftToTheApplication() throws Exception {
+        // Given: an application whose logging starts before it registers its instance
+        GlobalOpenTelemetry.resetForTest();
+        ElasticsearchConfiguration configuration = ElasticsearchConfiguration.builder()
+                .url("http://localhost:9200")
+                .build();
+
+        // When
+        createClient(configuration).close();
+
+        // Then: it still can, the instance being set once at most
+        assertThat(GlobalOpenTelemetry.isSet()).isFalse();
     }
 
     @ParameterizedTest(name = "{0} for {1}")
