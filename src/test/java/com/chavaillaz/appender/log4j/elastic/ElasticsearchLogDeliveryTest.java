@@ -23,6 +23,7 @@ import java.util.concurrent.locks.LockSupport;
 import java.util.stream.Stream;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLPeerUnverifiedException;
 import javax.net.ssl.SSLServerSocket;
 
 import co.elastic.clients.elasticsearch._types.ElasticsearchException;
@@ -38,6 +39,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import com.chavaillaz.appender.DeliveryOptions;
@@ -187,7 +189,7 @@ class ElasticsearchLogDeliveryTest {
                 .transmissionTimeout(Duration.ofMillis(100))
                 .build();
         String scheme = http2 ? "https" : "http";
-        try (ServerSocket node = http2 ? listenToHttp2(FakeNode.createSslContext(directory)) : new ServerSocket(0);
+        try (ServerSocket node = http2 ? listenToHttp2(FakeNode.createSslContext(directory, "localhost")) : new ServerSocket(0);
              ElasticsearchLogDelivery delivery = createDelivery(scheme + "://localhost:" + node.getLocalPort(), options)) {
 
             // When
@@ -244,7 +246,7 @@ class ElasticsearchLogDeliveryTest {
     @DisplayName("Closes the connection of a transmission given up on while it opened")
     void testConnectionGivenUpOnEnds(@TempDir Path directory) throws Exception {
         // Given: a node accepting a connection, without beginning the TLS handshake
-        try (ServerSocket node = FakeNode.createSslContext(directory).getServerSocketFactory().createServerSocket(0);
+        try (ServerSocket node = FakeNode.createSslContext(directory, "localhost").getServerSocketFactory().createServerSocket(0);
              ElasticsearchLogDelivery delivery = createDelivery("https://localhost:" + node.getLocalPort(), DeliveryOptions.defaults())) {
             CompletableFuture<TransmissionResult<Map<String, Object>>> result = delivery.sendBulk(List.of(FIRST));
             try (Socket connection = node.accept()) {
@@ -255,6 +257,43 @@ class ElasticsearchLogDeliveryTest {
                 // Then: reading it completes the handshake first
                 awaitClose(connection);
             }
+        }
+    }
+
+    @ParameterizedTest(name = "for {0}, trusting any: {1}")
+    @CsvSource({
+            "localhost, false, true",
+            "other.example, false, false",
+            "other.example, true, true"
+    })
+    @DisplayName("Refuses a certificate naming another host, unless told to trust any")
+    void testHostNameIsVerifiedUnlessTrusted(String host, boolean trusted, boolean accepted, @TempDir Path directory)
+            throws Exception {
+        // Given: a node on this machine whose certificate, naming that host, the JVM trusts
+        SSLContext sslContext = FakeNode.createSslContext(directory, host);
+        HttpRequestHandler handler = (request, response, context) -> response.setEntity(FakeNode.SUCCESS);
+        SSLContext initial = SSLContext.getDefault();
+        SSLContext.setDefault(sslContext);
+        try (FakeNode node = new FakeNode(handler, sslContext);
+             ElasticsearchLogDelivery delivery = new ElasticsearchLogDelivery(ElasticsearchConfiguration.builder()
+                     .url(node.url())
+                     .urlTrusted(trusted)
+                     .build())) {
+
+            // When
+            CompletableFuture<TransmissionResult<Map<String, Object>>> result = delivery.sendBulk(List.of(FIRST));
+
+            // Then: refused by HttpClient itself, the JDK raising another exception
+            if (accepted) {
+                assertThat(result).succeedsWithin(Duration.ofSeconds(10));
+            } else {
+                assertThat(result).failsWithin(Duration.ofSeconds(10))
+                        .withThrowableThat()
+                        .havingRootCause()
+                        .isInstanceOf(SSLPeerUnverifiedException.class);
+            }
+        } finally {
+            SSLContext.setDefault(initial);
         }
     }
 

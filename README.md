@@ -131,7 +131,10 @@ when it is `0`, fails and has its connection closed. A node or a proxy that hang
 open would otherwise end up with all those of the client, and nothing be sent any more once it answers again.
 The next attempt opens a new connection: keep `TransmissionTimeout` long enough for that and for the answer.
 
-The certificate of Elasticsearch is verified unless `UrlTrusted` is set, where versions before 4.0 trusted any certificate.
+The certificate of Elasticsearch is verified unless `UrlTrusted` is set, along with the host it names. Versions
+before 4.0 trusted any certificate, and version 4.0 did not check that host, because of a flaw in its HTTP client
+(CVE-2026-71290): a node whose certificate does not name the host of `Url` is now refused, and needs one that
+does, or `UrlTrusted`.
 
 ## XML file example
 
