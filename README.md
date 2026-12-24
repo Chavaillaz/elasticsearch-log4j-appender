@@ -185,6 +185,10 @@ At `DEBUG`, these logs hold the headers of each request, and with them the passw
 appender, which versions before 4.1 sent to the index like any other event. Where one ran with the root logger
 at `DEBUG` or `TRACE`, replace these credentials: anyone who can read the index can read them.
 
+An Elasticsearch client traces its requests with OpenTelemetry by default, and takes the global instance for
+that when it is created. The one of the appender does not: created with the first log, it would keep the
+application from registering an instance of its own afterwards.
+
 ## Contributing
 
 A feature request or a bug report is welcome as an issue, and a change as a pull request from a fork.
