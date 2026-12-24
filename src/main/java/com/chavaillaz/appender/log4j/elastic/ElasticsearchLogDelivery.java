@@ -58,7 +58,9 @@ public class ElasticsearchLogDelivery extends AbstractBatchLogDelivery<Elasticse
      * Creates a new logs delivery handler for Elasticsearch.
      *
      * @param configuration The configuration to use
-     * @param client        The asynchronous Elasticsearch client to use, closed along with this delivery
+     * @param client        The asynchronous Elasticsearch client to use, closed along with this delivery, whose
+     *                      requests should fail by themselves when never answered, for their connections to
+     *                      serve again
      */
     public ElasticsearchLogDelivery(ElasticsearchConfiguration configuration, ElasticsearchAsyncClient client) {
         super(configuration);
@@ -79,7 +81,12 @@ public class ElasticsearchLogDelivery extends AbstractBatchLogDelivery<Elasticse
             }
 
             // Completed by a thread of the client once answered, the library handling the result on its own
-            return client.bulk(builder.build()).thenApply(response -> toResult(documents, response));
+            CompletableFuture<BulkResponse> request = client.bulk(builder.build());
+            CompletableFuture<TransmissionResult<Map<String, Object>>> result = request
+                    .thenApply(response -> toResult(documents, response));
+            // Cancelled by the library giving up on the transmission, which does not reach the request by itself
+            result.whenComplete((outcome, failure) -> request.cancel(true));
+            return result;
         } catch (Exception e) {
             // Logged with its cause and retried by the library
             return completedFuture(TransmissionResult.failure(e));
