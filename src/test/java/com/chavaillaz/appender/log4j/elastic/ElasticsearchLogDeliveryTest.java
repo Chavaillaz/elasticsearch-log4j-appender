@@ -306,6 +306,24 @@ class ElasticsearchLogDeliveryTest {
     }
 
     @Test
+    @DisplayName("Sends the requests on threads letting the JVM exit")
+    void testThreadsOfTheClientAreDaemons() throws Exception {
+        // Given
+        try (FakeNode node = new FakeNode((request, response, context) -> response.setEntity(FakeNode.SUCCESS));
+             ElasticsearchLogDelivery delivery = createDelivery(node.url(), DeliveryOptions.defaults())) {
+
+            // When
+            assertThat(delivery.sendBulk(List.of(FIRST))).succeedsWithin(Duration.ofSeconds(10));
+
+            // Then
+            assertThat(Thread.getAllStackTraces().keySet())
+                    .filteredOn(thread -> thread.getName().contains("elasticsearch-"))
+                    .isNotEmpty()
+                    .allMatch(Thread::isDaemon);
+        }
+    }
+
+    @Test
     @DisplayName("Names the index after the date of the event, whenever it is sent")
     void testIndexIsNamedAfterTheDateOfTheEvent() throws Exception {
         // Given: a daily index, and an event of a day long gone

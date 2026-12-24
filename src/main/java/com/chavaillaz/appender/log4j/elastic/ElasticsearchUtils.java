@@ -17,6 +17,7 @@ import co.elastic.clients.transport.rest5_client.low_level.Rest5ClientBuilder;
 import org.apache.hc.client5.http.ssl.DefaultClientTlsStrategy;
 import org.apache.hc.client5.http.ssl.NoopHostnameVerifier;
 import org.apache.hc.client5.http.ssl.TrustAllStrategy;
+import org.apache.hc.core5.concurrent.DefaultThreadFactory;
 import org.apache.hc.core5.http.Header;
 import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.http.message.BasicHeader;
@@ -140,6 +141,8 @@ public final class ElasticsearchUtils {
                 })
                 .setHttpClientConfigCallback(httpClient -> {
                     RequestCancellation.addTo(httpClient);
+                    // Daemon threads, those of the builder keeping the JVM from exiting once main has returned
+                    httpClient.setThreadFactory(new DefaultThreadFactory("elasticsearch-rest-client", true));
                     if (timeout.isEnabled()) {
                         // The library sends a refused request again, which a response timeout has the client do too
                         httpClient.disableAutomaticRetries();
