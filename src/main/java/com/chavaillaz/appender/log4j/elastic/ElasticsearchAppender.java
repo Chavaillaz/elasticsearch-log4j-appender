@@ -1,10 +1,14 @@
 package com.chavaillaz.appender.log4j.elastic;
 
+import static com.chavaillaz.appender.log4j.elastic.ElasticsearchUtils.THREAD_PREFIX;
+import static org.apache.logging.log4j.Level.INFO;
 import static org.apache.logging.log4j.core.Appender.ELEMENT_TYPE;
 import static org.apache.logging.log4j.core.Core.CATEGORY_NAME;
 
 import java.time.format.DateTimeFormatter;
+import java.util.Objects;
 
+import org.apache.logging.log4j.core.LogEvent;
 import org.apache.logging.log4j.core.config.plugins.Plugin;
 import org.apache.logging.log4j.core.config.plugins.PluginBuilderAttribute;
 import org.apache.logging.log4j.core.config.plugins.PluginBuilderFactory;
@@ -34,6 +38,39 @@ public class ElasticsearchAppender extends AbstractLogDeliveryAppender<Elasticse
     @Override
     public LogDelivery createLogDeliveryHandler() {
         return new ElasticsearchLogDelivery(getLogConfiguration());
+    }
+
+    /**
+     * Delivers an event, unless the client the documents are sent with logged it: each request would otherwise
+     * log what the next one sends, without end, the headers holding the credentials included.
+     *
+     * @param event The event to deliver
+     */
+    @Override
+    public void append(LogEvent event) {
+        if (!isLoggedByClient(event)) {
+            super.append(event);
+        }
+    }
+
+    /**
+     * Tells whether an event comes from the client the documents are sent with: from the loggers of its libraries,
+     * on its threads. Below {@code INFO}, where every request logs, either is enough: the client also logs on the
+     * thread sending the request, and the JDK logs the connections over TLS on the threads of the client. The
+     * events of these levels of an application using the same libraries, or these threads, are left out as well.
+     *
+     * @param event The event
+     * @return {@code true} to leave it out
+     */
+    private static boolean isLoggedByClient(LogEvent event) {
+        String logger = Objects.requireNonNullElse(event.getLoggerName(), "");
+        String thread = Objects.requireNonNullElse(event.getThreadName(), "");
+        boolean clientLogger = logger.startsWith("org.apache.hc.")
+                || logger.startsWith("co.elastic.clients.")
+                || logger.startsWith("jakarta.json.");
+        boolean clientThread = thread.startsWith(THREAD_PREFIX);
+        return (clientLogger && clientThread)
+                || ((clientLogger || clientThread) && !event.getLevel().isMoreSpecificThan(INFO));
     }
 
     /**

@@ -18,15 +18,26 @@ import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch._types.Refresh;
 import co.elastic.clients.elasticsearch.core.search.Hit;
 import co.elastic.clients.elasticsearch.security.CreateApiKeyRequest;
+import org.apache.hc.core5.http.io.HttpRequestHandler;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.ThreadContext;
+import org.apache.logging.log4j.core.LoggerContext;
+import org.apache.logging.log4j.core.config.Configurator;
+import org.apache.logging.log4j.core.config.LoggerConfig;
 import org.apache.logging.log4j.core.impl.Log4jLogEvent;
 import org.apache.logging.log4j.message.SimpleMessage;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.elasticsearch.ElasticsearchContainer;
 import org.testcontainers.utility.DockerImageName;
+
+import com.chavaillaz.appender.DeliveryMetrics;
 
 @DisplayName("ElasticsearchAppender")
 class ElasticsearchAppenderTest {
@@ -147,6 +158,69 @@ class ElasticsearchAppenderTest {
         }
         try (ElasticsearchAsyncClient client = createClient(configuration.toBuilder().urlTrusted(true).build())) {
             assertThat(client.info()).succeedsWithin(ofSeconds(30));
+        }
+    }
+
+    @ParameterizedTest(name = "with the root logger at {0}")
+    @ValueSource(strings = {"INFO", "DEBUG", "TRACE"})
+    @DisplayName("Sends an event alone, without what the client logs as it sends it")
+    void testLogsOfTheClientAreLeftOut(String level) throws Exception {
+        // Given: an appender receiving every log, and a node whose answer the client logs warnings about
+        HttpRequestHandler handler = (request, response, context) -> {
+            response.setHeader("Set-Cookie", "session=1; Domain=example.com");
+            response.setHeader("Warning", "299 Elasticsearch \"deprecated\"");
+            response.setEntity(FakeNode.SUCCESS);
+        };
+        try (FakeNode node = new FakeNode(handler)) {
+            ElasticsearchAppender appender = createAppender("application", "localhost", node.url());
+            appender.start();
+            LoggerConfig root = LoggerContext.getContext(false).getConfiguration().getRootLogger();
+            root.removeAppender("Console");
+            root.addAppender(appender, null, null);
+            Configurator.setRootLevel(Level.valueOf(level));
+
+            // When
+            LogManager.getLogger("application").info("message");
+            appender.stop();
+
+            // Then: the only event the appender was left with, sent or not
+            DeliveryMetrics metrics = appender.getMetrics();
+            assertThat(metrics.transmittedDocuments() + metrics.droppedDocuments()).isEqualTo(1);
+        } finally {
+            Configurator.reconfigure();
+        }
+    }
+
+    @ParameterizedTest(name = "{1} of {0} on {2}: {3}")
+    @CsvSource({
+            "org.apache.hc.client5.http.headers, DEBUG, main, false",
+            "co.elastic.clients.transport.rest5_client.low_level.Request, TRACE, main, false",
+            "jakarta.json.spi.JsonProvider, DEBUG, main, false",
+            "org.apache.hc.client5.http.protocol.ResponseProcessCookies, INFO, main, true",
+            "org.apache.hc.client5.http.protocol.ResponseProcessCookies, WARN, log-delivery-client-opensearch-1, false",
+            "jdk.event.security, DEBUG, main, true",
+            "jdk.event.security, DEBUG, log-delivery-client-elasticsearch-1, false",
+            "application, INFO, log-delivery-client-elasticsearch-1, true",
+            "application, TRACE, main, true"
+    })
+    @DisplayName("Sends what an application logs, from INFO on for the libraries and the threads of the client")
+    void testLogsOfTheApplicationAreSent(String logger, String level, String thread, boolean sent) throws Exception {
+        // Given
+        try (FakeNode node = new FakeNode((request, response, context) -> response.setEntity(FakeNode.SUCCESS))) {
+            ElasticsearchAppender appender = createAppender("application", "localhost", node.url());
+            appender.start();
+
+            // When
+            appender.append(Log4jLogEvent.newBuilder()
+                    .setLoggerName(logger)
+                    .setLevel(Level.valueOf(level))
+                    .setThreadName(thread)
+                    .setMessage(new SimpleMessage("message"))
+                    .build());
+            appender.stop();
+
+            // Then
+            assertThat(appender.getMetrics().transmittedDocuments()).isEqualTo(sent ? 1 : 0);
         }
     }
 

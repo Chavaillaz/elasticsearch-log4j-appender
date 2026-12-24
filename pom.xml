@@ -106,6 +106,13 @@
             <artifactId>elasticsearch-rest5-client</artifactId>
             <version>${elasticsearch.version}</version>
         </dependency>
+        <!-- Newer than the one of the client, which does not verify the host name in a certificate (CVE-2026-71290):
+             to remove with the release of the client bringing 5.6.4 or later -->
+        <dependency>
+            <groupId>org.apache.httpcomponents.client5</groupId>
+            <artifactId>httpclient5</artifactId>
+            <version>5.6.5</version>
+        </dependency>
         <dependency>
             <groupId>tools.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>

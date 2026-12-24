@@ -1,11 +1,24 @@
 package com.chavaillaz.appender.log4j.elastic;
 
+import static com.chavaillaz.appender.log4j.elastic.ElasticsearchUtils.answerTimeout;
 import static com.chavaillaz.appender.log4j.elastic.ElasticsearchUtils.createClient;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Duration;
+import java.time.temporal.ChronoUnit;
+import java.util.stream.Stream;
+
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient;
+import io.opentelemetry.api.GlobalOpenTelemetry;
+import org.apache.hc.core5.util.Timeout;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+
+import com.chavaillaz.appender.DeliveryOptions;
 
 @DisplayName("ElasticsearchUtils")
 class ElasticsearchUtilsTest {
@@ -24,6 +37,47 @@ class ElasticsearchUtilsTest {
             // Then
             assertThat(client).isNotNull();
         }
+    }
+
+    @Test
+    @DisplayName("Leaves it to the application to register OpenTelemetry")
+    void testOpenTelemetryIsLeftToTheApplication() throws Exception {
+        // Given: an application whose logging starts before it registers its instance
+        GlobalOpenTelemetry.resetForTest();
+        ElasticsearchConfiguration configuration = ElasticsearchConfiguration.builder()
+                .url("http://localhost:9200")
+                .build();
+
+        // When
+        createClient(configuration).close();
+
+        // Then: it still can, the instance being set once at most
+        assertThat(GlobalOpenTelemetry.isSet()).isFalse();
+    }
+
+    @ParameterizedTest(name = "{0} for {1}")
+    @MethodSource("answerTimeouts")
+    @DisplayName("Waits for an answer a little less than the library does")
+    void testAnswerTimeout(Timeout expected, @Nullable Duration transmissionTimeout) {
+        // Given
+        DeliveryOptions options = DeliveryOptions.builder()
+                .transmissionTimeout(transmissionTimeout)
+                .build();
+
+        // When
+        Timeout timeout = answerTimeout(options);
+
+        // Then
+        assertThat(timeout).isEqualTo(expected);
+    }
+
+    static Stream<Arguments> answerTimeouts() {
+        return Stream.of(
+                Arguments.of(Timeout.ofSeconds(48), Duration.ofMinutes(1)),
+                Arguments.of(Timeout.ofMicroseconds(800), Duration.ofMillis(1)),
+                // Without a limit, or with one the client could not add to the current time
+                Arguments.of(Timeout.ofMinutes(1), null),
+                Arguments.of(Timeout.ofDays(292), ChronoUnit.FOREVER.getDuration()));
     }
 
 }

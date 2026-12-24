@@ -103,7 +103,7 @@ In the Log4j configuration file, add a new appender `ElasticsearchAppender` usin
 | MaxQueuedEvents            | `10000`                     | The maximum number of events waiting to be converted, the oldest one being discarded past it.                                             |
 | RetryBackoff               | `1000`                      | The base delay (ms) before retrying a failed transmission, doubling with each consecutive failure, `0` retrying at once.                  |
 | MaxRetryBackoff            | `30000`                     | The maximum delay (ms) between two retries.                                                                                               |
-| TransmissionTimeout        | `60000`                     | The maximum time (ms) a bulk request waits for its answer before it counts as failed and is retried, `0` waiting indefinitely.            |
+| TransmissionTimeout        | `60000`                     | The maximum time (ms) a bulk request takes before it counts as failed and is retried, `0` only failing one unanswered for a minute.       |
 | CloseTimeout               | `5000`                      | The maximum time (ms) a stop waits for the documents still pending, while the `shutdownTimeout` of the Log4j configuration is `0`.        |
 
 Note that `Url` is the only mandatory configuration, except if you need to override the default value of other ones.
@@ -126,7 +126,15 @@ default), so that the documents piling up during an outage are sent back in seve
 in a single one Elasticsearch refuses for its size: raise it along with that setting, or lower it for a
 cluster accepting less.
 
-The certificate of Elasticsearch is verified unless `UrlTrusted` is set, where versions before 4.0 trusted any certificate.
+A bulk request left without an answer for 80% of `TransmissionTimeout`, 48 seconds by default, or for a minute
+when it is `0`, fails and has its connection closed. A node or a proxy that hangs while keeping its connections
+open would otherwise end up with all those of the client, and nothing be sent any more once it answers again.
+The next attempt opens a new connection: keep `TransmissionTimeout` long enough for that and for the answer.
+
+The certificate of Elasticsearch is verified unless `UrlTrusted` is set, along with the host it names. Versions
+before 4.0 trusted any certificate, and version 4.0 did not check that host, because of a flaw in its HTTP client
+(CVE-2026-71290): a node whose certificate does not name the host of `Url` is now refused, and needs one that
+does, or `UrlTrusted`.
 
 ## XML file example
 
@@ -169,6 +177,20 @@ The certificate of Elasticsearch is verified unless `UrlTrusted` is set, where v
 The appender reports its own failures, a transmission that failed or documents it had to discard, on the
 status logger of Log4j2 rather than through a logger of its own, which would feed them back into the
 appender. The `status` attribute of the `Configuration` element shows them from the level it names.
+
+The logs of the client sending the documents would feed the appender the same way, each request logging what
+the next one sends. The appender leaves out the events below `INFO` of its loggers (`org.apache.hc`,
+`co.elastic.clients` and `jakarta.json`), those of an application using the same libraries included, along with
+those of the JDK about its connections, and from `INFO` on the ones about its own requests alone. Another
+appender of the same logger, such as the `Console` above, still gets them.
+
+At `DEBUG`, these logs hold the headers of each request, and with them the password or the API key of the
+appender, which versions before 4.1 sent to the index like any other event. Where one ran with the root logger
+at `DEBUG` or `TRACE`, replace these credentials: anyone who can read the index can read them.
+
+An Elasticsearch client traces its requests with OpenTelemetry by default, and takes the global instance for
+that when it is created. The one of the appender does not: created with the first log, it would keep the
+application from registering an instance of its own afterwards.
 
 ## Contributing
 

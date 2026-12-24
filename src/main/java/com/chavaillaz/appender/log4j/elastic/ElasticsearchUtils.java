@@ -1,30 +1,46 @@
 package com.chavaillaz.appender.log4j.elastic;
 
+import static co.elastic.clients.transport.rest5_client.low_level.Rest5ClientBuilder.DEFAULT_MAX_CONN_PER_ROUTE;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 import java.net.URISyntaxException;
 import java.security.GeneralSecurityException;
+import java.time.Duration;
 import java.util.Base64;
 import javax.net.ssl.SSLContext;
 
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient;
 import co.elastic.clients.json.jackson.Jackson3JsonpMapper;
+import co.elastic.clients.transport.instrumentation.NoopInstrumentation;
 import co.elastic.clients.transport.rest5_client.Rest5ClientTransport;
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import co.elastic.clients.transport.rest5_client.low_level.Rest5ClientBuilder;
 import org.apache.hc.client5.http.ssl.DefaultClientTlsStrategy;
+import org.apache.hc.client5.http.ssl.HostnameVerificationPolicy;
+import org.apache.hc.client5.http.ssl.HttpsSupport;
 import org.apache.hc.client5.http.ssl.NoopHostnameVerifier;
 import org.apache.hc.client5.http.ssl.TrustAllStrategy;
+import org.apache.hc.core5.concurrent.DefaultThreadFactory;
 import org.apache.hc.core5.http.Header;
 import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.http.message.BasicHeader;
+import org.apache.hc.core5.http.nio.ssl.TlsStrategy;
 import org.apache.hc.core5.ssl.SSLContexts;
+import org.apache.hc.core5.util.Timeout;
 import org.jspecify.annotations.Nullable;
+
+import com.chavaillaz.appender.DeliveryOptions;
 
 /**
  * Elasticsearch specific utility methods.
  */
 public final class ElasticsearchUtils {
+
+    /**
+     * The start of the name of the threads of a client, by which the appender knows what its own one logs. Those
+     * of the appender for OpenSearch start alike, for neither to send what the client of the other logs.
+     */
+    static final String THREAD_PREFIX = "log-delivery-client-";
 
     private ElasticsearchUtils() {
         // Static methods only
@@ -33,24 +49,24 @@ public final class ElasticsearchUtils {
     /**
      * Creates a new asynchronous Elasticsearch client, verifying the certificate Elasticsearch presents unless
      * the configuration trusts its URL, and authenticating with the API key, or the user when there is none, or
-     * not at all for a cluster without security.
+     * not at all for a cluster without security. It sends as many requests at once as the delivery options allow
+     * transmissions, each failing without an answer a little before the library gives up on it.
      *
      * @param configuration The configuration to use
      * @return The Elasticsearch client with the given configuration
      */
     public static ElasticsearchAsyncClient createClient(ElasticsearchConfiguration configuration) {
-        Rest5ClientBuilder builder = Rest5Client.builder(toHost(configuration.getUrl()));
+        DeliveryOptions options = configuration.getDeliveryOptions();
+        Rest5ClientBuilder builder = createClientBuilder(configuration.getUrl(),
+                configuration.isUrlTrusted() ? createPermissiveContext() : null,
+                Math.max(options.maxConcurrentTransmissions(), DEFAULT_MAX_CONN_PER_ROUTE),
+                answerTimeout(options));
         String apiKey = configuration.getApiKey();
         String user = configuration.getUser();
         if (apiKey != null && !apiKey.isBlank()) {
             builder.setDefaultHeaders(new Header[]{apiKeyAuthorization(apiKey)});
         } else if (user != null) {
             builder.setDefaultHeaders(new Header[]{basicAuthorization(user, configuration.getPassword())});
-        }
-        if (configuration.isUrlTrusted()) {
-            SSLContext permissiveContext = createPermissiveContext();
-            builder.setConnectionManagerCallback(connectionManager -> connectionManager
-                    .setTlsStrategy(new DefaultClientTlsStrategy(permissiveContext, NoopHostnameVerifier.INSTANCE)));
         }
         return createClient(builder.build());
     }
@@ -65,11 +81,8 @@ public final class ElasticsearchUtils {
      * @return The Elasticsearch client with the given configuration
      */
     public static ElasticsearchAsyncClient createClient(String url, SSLContext sslContext, String username, String password) {
-        return createClient(Rest5Client
-                .builder(toHost(url))
+        return createClient(createClientBuilder(url, sslContext, DEFAULT_MAX_CONN_PER_ROUTE, Timeout.DISABLED)
                 .setDefaultHeaders(new Header[]{basicAuthorization(username, password)})
-                .setConnectionManagerCallback(connectionManager -> connectionManager
-                        .setTlsStrategy(new DefaultClientTlsStrategy(sslContext, NoopHostnameVerifier.INSTANCE)))
                 .build());
     }
 
@@ -82,23 +95,22 @@ public final class ElasticsearchUtils {
      * @return The Elasticsearch client with the given configuration
      */
     public static ElasticsearchAsyncClient createClient(String url, SSLContext sslContext, String apiKey) {
-        return createClient(Rest5Client
-                .builder(toHost(url))
+        return createClient(createClientBuilder(url, sslContext, DEFAULT_MAX_CONN_PER_ROUTE, Timeout.DISABLED)
                 .setDefaultHeaders(new Header[]{apiKeyAuthorization(apiKey)})
-                .setConnectionManagerCallback(connectionManager -> connectionManager
-                        .setTlsStrategy(new DefaultClientTlsStrategy(sslContext, NoopHostnameVerifier.INSTANCE)))
                 .build());
     }
 
     /**
      * Creates a new asynchronous Elasticsearch client sending its requests through the given REST client, and
-     * mapping the documents to JSON with Jackson.
+     * mapping the documents to JSON with Jackson. Its requests are not traced with OpenTelemetry, as they are by
+     * default: taking the global instance while logging starts would keep the application from registering its own.
      *
      * @param restClient The REST client to use
      * @return The Elasticsearch client with the given configuration
      */
     public static ElasticsearchAsyncClient createClient(Rest5Client restClient) {
-        return new ElasticsearchAsyncClient(new Rest5ClientTransport(restClient, new Jackson3JsonpMapper()));
+        return new ElasticsearchAsyncClient(new Rest5ClientTransport(restClient, new Jackson3JsonpMapper(), null,
+                NoopInstrumentation.INSTANCE));
     }
 
     /**
@@ -115,6 +127,77 @@ public final class ElasticsearchUtils {
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("No SSL context trusting every certificate could be created", e);
         }
+    }
+
+    /**
+     * Creates the builder of a REST client, whose requests give their connection back when they are cancelled.
+     *
+     * @param url         The URL of the Elasticsearch instance to reach
+     * @param sslContext  The secure socket protocol implementation, used without verifying the host name, or
+     *                    {@code null} for the one of the JVM, verifying it
+     * @param connections The number of connections, each serving a request at a time
+     * @param timeout     The time a request waits for its answer before failing, if any
+     * @return The builder of the REST client, without credentials
+     */
+    private static Rest5ClientBuilder createClientBuilder(String url, @Nullable SSLContext sslContext, int connections,
+                                                          Timeout timeout) {
+        return Rest5Client.builder(toHost(url))
+                // The timeout of the request applies over HTTP/1.1, the one of the connection over HTTP/2
+                .setRequestConfigCallback(request -> request.setResponseTimeout(timeout))
+                .setConnectionConfigCallback(connection -> connection.setSocketTimeout(timeout))
+                .setConnectionManagerCallback(connectionManager -> connectionManager
+                        .setMaxConnPerRoute(connections)
+                        .setMaxConnTotal(connections)
+                        .setTlsStrategy(createTlsStrategy(sslContext)))
+                .setHttpClientConfigCallback(httpClient -> {
+                    RequestCancellation.addTo(httpClient);
+                    // Daemon threads, those of the builder keeping the JVM from exiting once main has returned
+                    httpClient.setThreadFactory(new DefaultThreadFactory(THREAD_PREFIX + "elasticsearch", true));
+                    if (timeout.isEnabled()) {
+                        // The library sends a refused request again, which a response timeout has the client do too
+                        httpClient.disableAutomaticRetries();
+                    }
+                });
+    }
+
+    /**
+     * Creates the strategy opening the connections over TLS.
+     *
+     * @param sslContext The secure socket protocol implementation, used without verifying the host name, or
+     *                   {@code null} for the one of the JVM, verifying it
+     * @return The TLS strategy
+     * @throws IllegalStateException If the JDK cannot create the one of the JVM
+     */
+    private static TlsStrategy createTlsStrategy(@Nullable SSLContext sslContext) {
+        if (sslContext != null) {
+            // HttpClient alone verifies the host name, and accepts any, where the JDK would refuse another one
+            return new DefaultClientTlsStrategy(sslContext, HostnameVerificationPolicy.CLIENT, NoopHostnameVerifier.INSTANCE);
+        }
+        try {
+            // HttpClient verifies the host name rather than the JDK, which its versions 5.6 to 5.6.3 do not ask to
+            // (CVE-2026-71290), and which refuses any host with an underscore, whatever its certificate
+            return new DefaultClientTlsStrategy(SSLContext.getDefault(), HostnameVerificationPolicy.CLIENT,
+                    HttpsSupport.getDefaultHostnameVerifier());
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("No SSL context could be created", e);
+        }
+    }
+
+    /**
+     * Gets how long a request waits for its answer: 80% of the time the library gives its transmission, for it
+     * to fail with a cause of its own rather than being given up on.
+     *
+     * @param options The delivery options
+     * @return The time to wait, a minute when the library waits indefinitely
+     */
+    static Timeout answerTimeout(DeliveryOptions options) {
+        Duration timeout = options.transmissionTimeout();
+        if (timeout == null) {
+            return Timeout.ofMinutes(1);
+        }
+        // Within a year, as the library counts it, since the client adds it to the current time
+        Duration bounded = timeout.compareTo(Duration.ofDays(365)) < 0 ? timeout : Duration.ofDays(365);
+        return Timeout.of(bounded.multipliedBy(8).dividedBy(10));
     }
 
     /**
