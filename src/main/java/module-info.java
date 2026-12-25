@@ -22,6 +22,8 @@ module com.chavaillaz.appender.log4j.elastic {
     // modules they load classes from are resolved along with them on the module path
     requires jakarta.json;
     requires org.apache.commons.logging;
+    requires org.slf4j;
+    requires jdk.net;
 
     exports com.chavaillaz.appender.log4j.elastic;
     opens com.chavaillaz.appender.log4j.elastic to org.apache.logging.log4j.core;
