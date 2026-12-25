@@ -166,6 +166,7 @@ public final class ElasticsearchUtils {
                 .setHttpClientConfigCallback(httpClient -> {
                     RequestCancellation.addTo(httpClient);
                     EarlyAnswer.addTo(httpClient);
+                    RequestLength.addTo(httpClient);
                     // Daemon threads, those of the builder keeping the JVM from exiting once main has returned
                     ThreadFactory factory = new DefaultThreadFactory(THREAD_PREFIX + "elasticsearch", true);
                     httpClient.setThreadFactory(task -> {

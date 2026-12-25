@@ -21,6 +21,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Phaser;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
 import java.util.stream.Stream;
 import javax.net.ssl.SSLContext;
@@ -38,6 +40,7 @@ import org.apache.hc.core5.http.HttpEntity;
 import org.apache.hc.core5.http.HttpStatus;
 import org.apache.hc.core5.http.io.HttpRequestHandler;
 import org.apache.hc.core5.http.io.entity.EntityTemplate;
+import org.apache.hc.core5.http.io.entity.EntityUtils;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.status.StatusConsoleListener;
 import org.apache.logging.log4j.status.StatusLogger;
@@ -393,6 +396,30 @@ class ElasticsearchLogDeliveryTest {
 
             // Then
             assertThat(CompletableFuture.allOf(results)).succeedsWithin(Duration.ofSeconds(10));
+        }
+    }
+
+    @Test
+    @DisplayName("Announces the length of a request, for the cluster to refuse one too large without reading it")
+    void testRequestAnnouncesItsLength() throws Exception {
+        // Given
+        AtomicLong announced = new AtomicLong();
+        AtomicReference<String> received = new AtomicReference<>();
+        HttpRequestHandler handler = (request, response, context) -> {
+            announced.set(request.getEntity().getContentLength());
+            received.set(EntityUtils.toString(request.getEntity()));
+            response.setEntity(FakeNode.SUCCESS);
+        };
+        try (FakeNode node = new FakeNode(handler);
+             ElasticsearchLogDelivery delivery = createDelivery(node.url(), DeliveryOptions.defaults())) {
+
+            // When
+            assertThat(delivery.sendBulk(List.of(FIRST, SECOND))).succeedsWithin(Duration.ofSeconds(10));
+
+            // Then
+            assertThat(received.get())
+                    .endsWith("{\"logmessage\":\"second\"}\n")
+                    .hasSize(announced.intValue());
         }
     }
 
