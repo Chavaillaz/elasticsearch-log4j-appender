@@ -7,6 +7,8 @@ import java.net.URISyntaxException;
 import java.security.GeneralSecurityException;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.concurrent.ThreadFactory;
+import java.util.function.Consumer;
 import javax.net.ssl.SSLContext;
 
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient;
@@ -56,11 +58,22 @@ public final class ElasticsearchUtils {
      * @return The Elasticsearch client with the given configuration
      */
     public static ElasticsearchAsyncClient createClient(ElasticsearchConfiguration configuration) {
+        return createClient(configuration, thread -> {});
+    }
+
+    /**
+     * Creates a new asynchronous Elasticsearch client, as {@link #createClient(ElasticsearchConfiguration)} does.
+     *
+     * @param configuration The configuration to use
+     * @param threads       The recipient of its threads, each as it is created
+     * @return The Elasticsearch client with the given configuration
+     */
+    static ElasticsearchAsyncClient createClient(ElasticsearchConfiguration configuration, Consumer<Thread> threads) {
         DeliveryOptions options = configuration.getDeliveryOptions();
         Rest5ClientBuilder builder = createClientBuilder(configuration.getUrl(),
                 configuration.isUrlTrusted() ? createPermissiveContext() : null,
                 Math.max(options.maxConcurrentTransmissions(), DEFAULT_MAX_CONN_PER_ROUTE),
-                answerTimeout(options));
+                answerTimeout(options), threads);
         String apiKey = configuration.getApiKey();
         String user = configuration.getUser();
         if (apiKey != null && !apiKey.isBlank()) {
@@ -81,7 +94,7 @@ public final class ElasticsearchUtils {
      * @return The Elasticsearch client with the given configuration
      */
     public static ElasticsearchAsyncClient createClient(String url, SSLContext sslContext, String username, String password) {
-        return createClient(createClientBuilder(url, sslContext, DEFAULT_MAX_CONN_PER_ROUTE, Timeout.DISABLED)
+        return createClient(createClientBuilder(url, sslContext, DEFAULT_MAX_CONN_PER_ROUTE, Timeout.DISABLED, thread -> {})
                 .setDefaultHeaders(new Header[]{basicAuthorization(username, password)})
                 .build());
     }
@@ -95,7 +108,7 @@ public final class ElasticsearchUtils {
      * @return The Elasticsearch client with the given configuration
      */
     public static ElasticsearchAsyncClient createClient(String url, SSLContext sslContext, String apiKey) {
-        return createClient(createClientBuilder(url, sslContext, DEFAULT_MAX_CONN_PER_ROUTE, Timeout.DISABLED)
+        return createClient(createClientBuilder(url, sslContext, DEFAULT_MAX_CONN_PER_ROUTE, Timeout.DISABLED, thread -> {})
                 .setDefaultHeaders(new Header[]{apiKeyAuthorization(apiKey)})
                 .build());
     }
@@ -137,10 +150,11 @@ public final class ElasticsearchUtils {
      *                    {@code null} for the one of the JVM, verifying it
      * @param connections The number of connections, each serving a request at a time
      * @param timeout     The time a request waits for its answer before failing, if any
+     * @param threads     The recipient of its threads, each as it is created
      * @return The builder of the REST client, without credentials
      */
     private static Rest5ClientBuilder createClientBuilder(String url, @Nullable SSLContext sslContext, int connections,
-                                                          Timeout timeout) {
+                                                          Timeout timeout, Consumer<Thread> threads) {
         return Rest5Client.builder(toHost(url))
                 // The timeout of the request applies over HTTP/1.1, the one of the connection over HTTP/2
                 .setRequestConfigCallback(request -> request.setResponseTimeout(timeout))
@@ -151,8 +165,15 @@ public final class ElasticsearchUtils {
                         .setTlsStrategy(createTlsStrategy(sslContext)))
                 .setHttpClientConfigCallback(httpClient -> {
                     RequestCancellation.addTo(httpClient);
+                    EarlyAnswer.addTo(httpClient);
+                    RequestLength.addTo(httpClient);
                     // Daemon threads, those of the builder keeping the JVM from exiting once main has returned
-                    httpClient.setThreadFactory(new DefaultThreadFactory(THREAD_PREFIX + "elasticsearch", true));
+                    ThreadFactory factory = new DefaultThreadFactory(THREAD_PREFIX + "elasticsearch", true);
+                    httpClient.setThreadFactory(task -> {
+                        Thread thread = factory.newThread(task);
+                        threads.accept(thread);
+                        return thread;
+                    });
                     if (timeout.isEnabled()) {
                         // The library sends a refused request again, which a response timeout has the client do too
                         httpClient.disableAutomaticRetries();
