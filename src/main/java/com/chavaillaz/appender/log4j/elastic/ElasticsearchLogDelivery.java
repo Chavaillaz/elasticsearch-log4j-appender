@@ -1,5 +1,6 @@
 package com.chavaillaz.appender.log4j.elastic;
 
+import static com.chavaillaz.appender.log4j.elastic.ElasticsearchUtils.answerTimeout;
 import static com.chavaillaz.appender.log4j.elastic.ElasticsearchUtils.createClient;
 import static java.time.OffsetDateTime.now;
 import static java.util.concurrent.CompletableFuture.completedFuture;
@@ -24,6 +25,7 @@ import co.elastic.clients.elasticsearch.core.BulkRequest;
 import co.elastic.clients.elasticsearch.core.BulkResponse;
 import co.elastic.clients.elasticsearch.core.bulk.BulkResponseItem;
 import co.elastic.clients.elasticsearch.core.bulk.FailureStoreStatus;
+import co.elastic.clients.transport.TransportException;
 import org.apache.hc.core5.http.HttpStatus;
 import org.apache.logging.log4j.Logger;
 import org.apache.logging.log4j.status.StatusLogger;
@@ -90,6 +92,17 @@ public class ElasticsearchLogDelivery extends AbstractBatchLogDelivery<Elasticse
 
     @Override
     protected CompletableFuture<TransmissionResult<Map<String, Object>>> sendBulk(List<Map<String, Object>> documents) {
+        return new RequestSplitting<>(documents, this::sendRequest, ElasticsearchLogDelivery::isTooLarge,
+                answerTimeout(getConfiguration().getDeliveryOptions()), System::nanoTime).send();
+    }
+
+    /**
+     * Sends documents in a single bulk request.
+     *
+     * @param documents The documents to send
+     * @return The future of the outcome, whose cancellation ends the request
+     */
+    private CompletableFuture<TransmissionResult<Map<String, Object>>> sendRequest(List<Map<String, Object>> documents) {
         try {
             BulkRequest.Builder builder = new BulkRequest.Builder();
             for (Map<String, Object> document : documents) {
@@ -112,6 +125,25 @@ public class ElasticsearchLogDelivery extends AbstractBatchLogDelivery<Elasticse
             // Logged with its cause and retried by the library
             return completedFuture(TransmissionResult.failure(e));
         }
+    }
+
+    /**
+     * Tells whether a request failed because of its size, past the one Elasticsearch accepts, or a proxy in front of
+     * it, which answers in a format of its own.
+     * <p>
+     * Elasticsearch closes the connection along with its answer, and the client may find it closed as it sends the
+     * rest of the request, before it reads the answer. The JDK then fails with a plain {@link IOException}, "Broken
+     * pipe" for instance, the other failures of a connection having a type of their own.
+     *
+     * @param failure The failure of the request
+     * @return {@code true} if it did, or was cut short that way
+     */
+    static boolean isTooLarge(Throwable failure) {
+        return switch (failure) {
+            case ElasticsearchException exception -> exception.status() == HttpStatus.SC_REQUEST_TOO_LONG;
+            case TransportException exception -> exception.statusCode() == HttpStatus.SC_REQUEST_TOO_LONG;
+            default -> failure.getClass() == IOException.class;
+        };
     }
 
     /**

@@ -17,12 +17,13 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
 
     /**
      * The delivery options of the appender, unless configured otherwise: those of the common library, but for
-     * documents sent 100 at a time, and bulk requests split past 10 MiB, well under the 100 MB of
-     * {@code http.max_content_length} over which Elasticsearch refuses a request by default.
+     * documents sent 100 at a time, and bulk requests split past 5 MiB, as the bulk helper of the Elasticsearch
+     * client does, well under the 100 MB of {@code http.max_content_length} over which Elasticsearch refuses a
+     * request by default.
      */
     public static final DeliveryOptions DEFAULT_DELIVERY_OPTIONS = DeliveryOptions.defaults().with()
             .flushThreshold(100)
-            .maxRequestBytes(10L * 1024 * 1024)
+            .maxRequestBytes(5L * 1024 * 1024)
             .build();
 
     private final String application;
