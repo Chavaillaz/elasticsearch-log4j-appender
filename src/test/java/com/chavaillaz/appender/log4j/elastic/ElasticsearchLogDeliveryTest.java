@@ -260,6 +260,29 @@ class ElasticsearchLogDeliveryTest {
         }
     }
 
+    @ParameterizedTest(name = "over HTTP/2: {0}")
+    @ValueSource(booleans = {false, true})
+    @DisplayName("Closes without giving a request in flight more time")
+    void testCloseEndsTheRequestInFlight(boolean http2, @TempDir Path directory) throws Exception {
+        // Given: a node never answering the request it received
+        String scheme = http2 ? "https" : "http";
+        try (ServerSocket node = http2 ? listenToHttp2(FakeNode.createSslContext(directory, "localhost")) : new ServerSocket(0);
+             ElasticsearchLogDelivery delivery = createDelivery(scheme + "://localhost:" + node.getLocalPort(), DeliveryOptions.defaults())) {
+            delivery.sendBulk(List.of(FIRST));
+            try (Socket connection = node.accept()) {
+                assertThat(connection.getInputStream().read()).isNotNegative();
+
+                // When
+                long start = System.nanoTime();
+                delivery.close(Duration.ZERO);
+                Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
+
+                // Then: before the five seconds HttpClient gives it by itself
+                assertThat(elapsed).isLessThan(Duration.ofSeconds(5));
+            }
+        }
+    }
+
     @ParameterizedTest(name = "for {0}, trusting any: {1}")
     @CsvSource({
             "localhost, false, true",
