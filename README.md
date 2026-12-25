@@ -273,10 +273,11 @@ the `clean` keeping the data of an earlier build out of it.
 
 ### Releasing
 
-A release is made by the maintainer, from a clean working tree: `sh release.sh` asks for the version, sets it
-in the POM, and pushes that commit as a tag of the same name. `master` then moves to the next minor version,
-such as `2.2.0-SNAPSHOT` after `2.1.0`, unless it builds a later one already, in a commit of its own to push
-with the next ones: Maven sorts the snapshot of a version before its release.
+A release is made by the maintainer, from a clean working tree of `master` as it is on GitHub, or of the branch
+of an earlier version (such as `2.2.x`): `sh release.sh` asks for the version, sets it in the POM, and pushes
+that commit as a tag of the same name. `master` then moves to the next minor version, such as `2.2.0-SNAPSHOT`
+after `2.1.0`, unless it builds a later one already, in a commit of its own to push before the next release:
+Maven sorts the snapshot of a version before its release.
 Publishing a GitHub release for that tag then starts the [workflow](.github/workflows/maven-publish.yml)
 building, signing and publishing the artifacts to Maven Central, and publishing the JAR to GitHub Packages. The
 same workflow publishes the snapshot of `master` to GitHub Packages once the code quality checks pass on a push,
