@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
@@ -22,6 +23,10 @@ import co.elastic.clients.elasticsearch._types.ErrorResponse;
 import co.elastic.clients.elasticsearch.core.BulkRequest;
 import co.elastic.clients.elasticsearch.core.BulkResponse;
 import co.elastic.clients.elasticsearch.core.bulk.BulkResponseItem;
+import co.elastic.clients.elasticsearch.core.bulk.FailureStoreStatus;
+import org.apache.hc.core5.http.HttpStatus;
+import org.apache.logging.log4j.Logger;
+import org.apache.logging.log4j.status.StatusLogger;
 import org.jspecify.annotations.Nullable;
 
 import com.chavaillaz.appender.TransmissionResult;
@@ -34,10 +39,16 @@ import com.chavaillaz.appender.log4j.AbstractBatchLogDelivery;
 public class ElasticsearchLogDelivery extends AbstractBatchLogDelivery<ElasticsearchConfiguration> {
 
     /**
-     * Bytes the action preceding each document adds to a bulk request, the name of the index aside:
-     * {@code {"index":{"_index":""}}} and the line feeds ending both lines.
+     * The status logger of Log4j2 rather than an application logger, which would feed what it reports back into the
+     * appender.
      */
-    private static final int ACTION_OVERHEAD = 25;
+    private static final Logger log = StatusLogger.getLogger();
+
+    /**
+     * Bytes the action preceding each document adds to a bulk request, the name of the index aside:
+     * {@code {"create":{"_index":""}}} and the line feeds ending both lines.
+     */
+    private static final int ACTION_OVERHEAD = 26;
 
     private final ElasticsearchAsyncClient client;
 
@@ -83,8 +94,9 @@ public class ElasticsearchLogDelivery extends AbstractBatchLogDelivery<Elasticse
             BulkRequest.Builder builder = new BulkRequest.Builder();
             for (Map<String, Object> document : documents) {
                 String index = indexOf(document);
+                // Created rather than indexed, the only operation a data stream accepts
                 builder.operations(operation -> operation
-                        .index(action -> action
+                        .create(action -> action
                                 .index(index)
                                 .document(document)));
             }
@@ -130,27 +142,33 @@ public class ElasticsearchLogDelivery extends AbstractBatchLogDelivery<Elasticse
     /**
      * Turns the response to a bulk request into the outcome of its transmission: only the documents
      * Elasticsearch rejected, for a mapping conflict or a full queue for instance, are retried, the others
-     * being indexed already, and all of them are when the response does not tell them apart.
+     * being created already, and all of them are when the response does not tell them apart.
      *
      * @param documents The documents sent, in the order of the request
      * @param response  The response to the request
      * @return The outcome of the transmission
      */
     static TransmissionResult<Map<String, Object>> toResult(List<Map<String, Object>> documents, BulkResponse response) {
+        List<BulkResponseItem> items = response.items();
+        reportFailureStore(items);
         if (!response.errors()) {
             return TransmissionResult.success();
         }
-        List<BulkResponseItem> items = response.items();
         if (items.size() != documents.size()) {
             return TransmissionResult.failure(new IllegalStateException(
                     "Elasticsearch answered " + items.size() + " items to a bulk of " + documents.size() + " documents"));
+        }
+        if (items.stream().allMatch(item -> item.error() == null)) {
+            return TransmissionResult.failure(new IllegalStateException(
+                    "Elasticsearch reported errors for a bulk without naming the documents in error"));
         }
 
         List<Map<String, Object>> rejected = new ArrayList<>();
         BulkResponseItem firstRejection = null;
         for (int i = 0; i < items.size(); i++) {
             BulkResponseItem item = items.get(i);
-            if (item.error() != null) {
+            // A conflict tells that the document is there already, under the _id an ingest pipeline gives it
+            if (item.error() != null && item.status() != HttpStatus.SC_CONFLICT) {
                 rejected.add(documents.get(i));
                 if (firstRejection == null) {
                     firstRejection = item;
@@ -158,8 +176,7 @@ public class ElasticsearchLogDelivery extends AbstractBatchLogDelivery<Elasticse
             }
         }
         if (firstRejection == null) {
-            return TransmissionResult.failure(new IllegalStateException(
-                    "Elasticsearch reported errors for a bulk without naming the documents in error"));
+            return TransmissionResult.success();
         }
 
         BulkResponseItem rejection = firstRejection;
@@ -169,6 +186,23 @@ public class ElasticsearchLogDelivery extends AbstractBatchLogDelivery<Elasticse
         return rejected.size() == documents.size()
                 ? TransmissionResult.failure(cause)
                 : TransmissionResult.partialFailure(rejected, cause);
+    }
+
+    /**
+     * Reports the documents a data stream refused and Elasticsearch put in its failure store, answering as if they
+     * were created. Sent again, they would only end up there once more.
+     *
+     * @param items The items of the response to a bulk request
+     */
+    private static void reportFailureStore(List<BulkResponseItem> items) {
+        List<String> stores = items.stream()
+                .filter(item -> item.failureStore() == FailureStoreStatus.Used)
+                .map(BulkResponseItem::index)
+                .toList();
+        if (!stores.isEmpty()) {
+            log.error("Elasticsearch put {} document(s) refused by their data stream in its failure store, which holds the reason: {}",
+                    stores.size(), Set.copyOf(stores));
+        }
     }
 
     /**

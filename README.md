@@ -84,7 +84,7 @@ In the Log4j configuration file, add a new appender `ElasticsearchAppender` usin
 | Host                       | `${hostName}`               | The name of the host on which the application is running, by default the name of the machine as Log4j2 gives it.                          |
 | Environment                | `local`                     | The name of the environment in which the application is running.                                                                          |
 | Converter                  | `[...].DefaultLogConverter` | The class converting logging events into key/value documents, built through its public constructor taking the configuration.              |
-| Index                      | `ha`                        | The name of the Elasticsearch index to which the documents are sent.                                                                      |
+| Index                      | `ha`                        | The name of the Elasticsearch index, alias or data stream to which the documents are sent.                                                |
 | IndexSuffix                | -                           | The suffix added to the index name, the date of each event in a format pattern suitable for `DateTimeFormatter`.                          |
 | Url                        | -                           | The address of Elasticsearch in the format `scheme://host:port`.                                                                          |
 | UrlTrusted                 | `false`                     | The flag to trust any certificate Elasticsearch presents over HTTPS, a self-signed one for instance, without verifying its host name.     |
@@ -135,6 +135,35 @@ The certificate of Elasticsearch is verified unless `UrlTrusted` is set, along w
 before 4.0 trusted any certificate, and version 4.0 did not check that host, because of a flaw in its HTTP client
 (CVE-2026-71290): a node whose certificate does not name the host of `Url` is now refused, and needs one that
 does, or `UrlTrusted`.
+
+### Data streams
+
+The appender creates its documents rather than indexing them, as a data stream requires: `Index` names an index, an
+alias or a data stream. The API key, or the role of the user, needs the privilege `create_doc` on it, along with
+`auto_configure` for Elasticsearch to create it, or to map a field it does not have yet. A document does not replace
+another one either, as it did before version 4.1 when an ingest pipeline gave both the same `_id`.
+
+A data stream also requires an `@timestamp`, while the documents of the default converter hold the date of their
+event in `datetime`. Its index template copies it, for instance `PUT _index_template/my-logs` with:
+
+```json
+{
+  "index_patterns": ["my-logs"],
+  "data_stream": {},
+  "template": {
+    "mappings": {
+      "properties": {
+        "datetime": { "type": "date", "copy_to": "@timestamp" }
+      }
+    }
+  }
+}
+```
+
+The names `logs-*-*` have a template in Elasticsearch which does not suit these documents: it expects an object in
+`host`, where they hold a name, and dates them by their arrival. A data stream with a failure store keeps there the
+documents it refuses, Elasticsearch answering as if it had created them: the appender counts them as transmitted, as
+sending them again would only add a copy there, and reports them on the status logger.
 
 ## XML file example
 

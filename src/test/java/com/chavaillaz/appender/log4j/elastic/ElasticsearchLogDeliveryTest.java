@@ -4,7 +4,9 @@ import static com.chavaillaz.appender.log4j.elastic.ElasticsearchLogDelivery.toR
 import static java.time.OffsetDateTime.now;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
@@ -29,12 +31,16 @@ import javax.net.ssl.SSLServerSocket;
 import co.elastic.clients.elasticsearch._types.ElasticsearchException;
 import co.elastic.clients.elasticsearch.core.BulkResponse;
 import co.elastic.clients.elasticsearch.core.bulk.BulkResponseItem;
+import co.elastic.clients.elasticsearch.core.bulk.FailureStoreStatus;
 import co.elastic.clients.elasticsearch.core.bulk.OperationType;
 import org.apache.hc.core5.http.ContentType;
 import org.apache.hc.core5.http.HttpEntity;
 import org.apache.hc.core5.http.HttpStatus;
 import org.apache.hc.core5.http.io.HttpRequestHandler;
 import org.apache.hc.core5.http.io.entity.EntityTemplate;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.status.StatusConsoleListener;
+import org.apache.logging.log4j.status.StatusLogger;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -55,19 +61,29 @@ class ElasticsearchLogDeliveryTest {
 
     private static BulkResponseItem indexed() {
         return BulkResponseItem.of(item -> item
-                .operationType(OperationType.Index)
+                .operationType(OperationType.Create)
                 .index("ha")
                 .status(201));
     }
 
     private static BulkResponseItem rejected() {
         return BulkResponseItem.of(item -> item
-                .operationType(OperationType.Index)
+                .operationType(OperationType.Create)
                 .index("ha")
                 .status(400)
                 .error(error -> error
                         .type("document_parsing_exception")
                         .reason("failed to parse field [datetime]")));
+    }
+
+    private static BulkResponseItem conflicting() {
+        return BulkResponseItem.of(item -> item
+                .operationType(OperationType.Create)
+                .index("ha")
+                .status(409)
+                .error(error -> error
+                        .type("version_conflict_engine_exception")
+                        .reason("version conflict, document already exists")));
     }
 
     private static BulkResponse response(boolean errors, BulkResponseItem... items) {
@@ -125,6 +141,40 @@ class ElasticsearchLogDeliveryTest {
     }
 
     @Test
+    @DisplayName("Does not send again a document the cluster holds already, under the identifier a pipeline gave it")
+    void testDocumentCreatedAlreadyIsDelivered() {
+        // When
+        var result = toResult(List.of(FIRST, SECOND), response(true, indexed(), conflicting()));
+        var withRejection = toResult(List.of(FIRST, SECOND, THIRD), response(true, rejected(), indexed(), conflicting()));
+
+        // Then
+        assertThat(result).isInstanceOf(TransmissionResult.Success.class);
+        assertThat(((TransmissionResult.PartialFailure<Map<String, Object>>) withRejection).rejected()).containsExactly(FIRST);
+    }
+
+    @Test
+    @DisplayName("Reports the documents the cluster put in a failure store, without sending them again")
+    void testFailureStoreIsReported() {
+        // Given: an answer without errors, as the cluster gives in that case
+        BulkResponseItem stored = BulkResponseItem.of(item -> item
+                .operationType(OperationType.Create)
+                .index(".fs-logs")
+                .status(201)
+                .failureStore(FailureStoreStatus.Used));
+        ByteArrayOutputStream status = new ByteArrayOutputStream();
+        StatusConsoleListener listener = new StatusConsoleListener(Level.ERROR, new PrintStream(status));
+        StatusLogger.getLogger().registerListener(listener);
+
+        // When
+        var result = toResult(List.of(FIRST, SECOND), response(false, indexed(), stored));
+        StatusLogger.getLogger().removeListener(listener);
+
+        // Then
+        assertThat(result).isInstanceOf(TransmissionResult.Success.class);
+        assertThat(status.toString()).contains("1 document(s)", ".fs-logs");
+    }
+
+    @Test
     @DisplayName("Counts the line of the action along with the document in its size")
     void testSizeCountsTheActionOfTheDocument() throws Exception {
         // Given
@@ -138,7 +188,7 @@ class ElasticsearchLogDeliveryTest {
         long size = delivery.estimateDocumentSize(FIRST);
 
         // Then: the document, and the action preceding it, with the line feeds ending both lines
-        assertThat(size).isEqualTo(DocumentSizeEstimator.estimate(FIRST) + "{\"index\":{\"_index\":\"logs\"}}".length() + 2);
+        assertThat(size).isEqualTo(DocumentSizeEstimator.estimate(FIRST) + "{\"create\":{\"_index\":\"logs\"}}".length() + 2);
         delivery.close();
     }
 

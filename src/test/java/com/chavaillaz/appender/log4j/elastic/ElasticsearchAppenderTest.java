@@ -140,6 +140,49 @@ class ElasticsearchAppenderTest {
     }
 
     @Test
+    @DisplayName("Ships an event to a data stream, with an API key only allowed to create documents in it")
+    void testDataStream() throws Exception {
+        // Given: a data stream dating its documents with the date of their event
+        String index = "my-logs";
+        ElasticsearchClient client = new ElasticsearchClient(createClient("https://" + CONTAINER.getHttpHostAddress(),
+                CONTAINER.createSslContextFromCa(), ELASTICSEARCH_USERNAME, ELASTICSEARCH_PASSWORD)._transport());
+        client.indices().putIndexTemplate(template -> template
+                .name(index)
+                .indexPatterns(index)
+                .dataStream(stream -> stream)
+                .template(settings -> settings
+                        .mappings(mappings -> mappings
+                                .properties("datetime", field -> field
+                                        .date(date -> date.copyTo("@timestamp"))))));
+        String apiKey = client.security().createApiKey(key -> key
+                .name(index)
+                .roleDescriptors("appender", role -> role
+                        .indices(privileges -> privileges
+                                .names(index)
+                                .privileges("create_doc", "auto_configure")))).encoded();
+        ElasticsearchAppender appender = ElasticsearchAppender.builder()
+                .setName("ElasticAppender")
+                .setUrl("https://" + CONTAINER.getHttpHostAddress())
+                .setUrlTrusted(true)
+                .setApiKey(apiKey)
+                .setIndex(index)
+                .setCloseTimeout(30_000)
+                .build();
+        appender.start();
+
+        // When
+        appender.append(Log4jLogEvent.newBuilder()
+                .setMessage(new SimpleMessage("message"))
+                .setLevel(INFO)
+                .build());
+        appender.stop();
+
+        // Then
+        client.indices().refresh(refresh -> refresh.index(index));
+        assertThat(client.count(count -> count.index(index)).count()).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("Refuses a certificate the JVM does not trust, unless told to trust any")
     void testCertificateIsVerifiedUnlessTrusted() throws Exception {
         // Given: the self-signed certificate of the container, which the JVM does not trust
