@@ -32,7 +32,7 @@ jobs:
         # The snapshot Snyk watches is the state of master, after a push or an update merged, which a pull request
         # is not yet
         if: github.ref == 'refs/heads/master' && env.SNYK_TOKEN != ''
-        uses: snyk/actions/maven@v1
+        uses: snyk/actions/maven@9adf32b1121593767fc3c057af55b55db032dc04 # v1.0.0
         continue-on-error: true
         with:
           command: monitor
@@ -40,7 +40,7 @@ jobs:
       - name: Run Snyk to check for vulnerabilities
         # A Dependabot build reads the Dependabot secrets, where the token is only found once it is copied there
         if: env.SNYK_TOKEN != ''
-        uses: snyk/actions/maven@v1
+        uses: snyk/actions/maven@9adf32b1121593767fc3c057af55b55db032dc04 # v1.0.0
         continue-on-error: true
         with:
           args: --sarif-file-output=snyk.sarif --include-provided-dependencies=false
