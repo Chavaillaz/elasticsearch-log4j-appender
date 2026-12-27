@@ -2,6 +2,8 @@ package com.chavaillaz.appender.log4j.elastic;
 
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -201,7 +203,7 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
                 && Objects.equals(host, configuration.host)
                 && Objects.equals(environment, configuration.environment)
                 && Objects.equals(index, configuration.index)
-                && Objects.equals(indexSuffix, configuration.indexSuffix)
+                && describe(indexSuffix).equals(describe(configuration.indexSuffix))
                 && Objects.equals(url, configuration.url)
                 && Objects.equals(user, configuration.user)
                 && Objects.equals(password, configuration.password)
@@ -211,8 +213,21 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
 
     @Override
     public int hashCode() {
-        return Objects.hash(application, host, environment, index, indexSuffix, url, urlTrusted, user, password,
-                apiKey, deliveryOptions);
+        return Objects.hash(application, host, environment, index, describe(indexSuffix), url, urlTrusted, user,
+                password, apiKey, deliveryOptions);
+    }
+
+    /**
+     * Lists what a suffix formats a date with, a formatter being equal to no other one, not even of the same pattern.
+     * Two of them differing only by what their text leaves out, such as the names given to
+     * {@code appendText(field, map)}, count as the same.
+     *
+     * @param suffix The suffix, or {@code null} for none
+     * @return The values to compare the suffix by
+     */
+    private static List<@Nullable Object> describe(@Nullable DateTimeFormatter suffix) {
+        return suffix == null ? List.of() : Arrays.asList(suffix.toString(), suffix.getLocale(),
+                suffix.getDecimalStyle(), suffix.getChronology(), suffix.getZone());
     }
 
     /**
