@@ -132,7 +132,8 @@ public class ElasticsearchAppender extends AbstractLogDeliveryAppender<Elasticse
         }
 
         /**
-         * The address of Elasticsearch, in the format {@code scheme://host:port}, which the appender requires.
+         * The address of Elasticsearch, in the format {@code scheme://host:port}, which the appender requires. It is
+         * refused with credentials, which go to the user and the password, or to the API key.
          *
          * @return The address
          */

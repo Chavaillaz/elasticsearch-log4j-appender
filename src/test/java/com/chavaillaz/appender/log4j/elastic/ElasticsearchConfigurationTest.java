@@ -326,6 +326,21 @@ class ElasticsearchConfigurationTest {
     }
 
     @Test
+    @DisplayName("Leaves out the credentials of an address when printed")
+    void testToStringLeavesTheCredentialsOfTheAddressOut() {
+        // Given: an address the appender refuses once started
+        ElasticsearchConfiguration configuration = ElasticsearchConfiguration.builder()
+                .url("https://shop:my-p@ssword@localhost:9200")
+                .build();
+
+        // When
+        String text = configuration.toString();
+
+        // Then
+        assertThat(text).contains("url=*****@localhost:9200").doesNotContain("shop", "my-p", "ssword");
+    }
+
+    @Test
     @DisplayName("Gives back the attributes set on its builder")
     void testBuilderKeepsTheAttributesSet() {
         // When
