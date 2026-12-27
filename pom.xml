@@ -43,7 +43,7 @@
         <log4j.version>2.26.1</log4j.version>
         <maven.compiler.failOnWarning>true</maven.compiler.failOnWarning>
 
-        <!-- Elasticsearch image versions need also to be updated in ElasticsearchAppenderTest -->
+        <!-- The version of the client, and of the image ElasticsearchAppenderTest starts -->
         <elasticsearch.version>9.5.7</elasticsearch.version>
     </properties>
 

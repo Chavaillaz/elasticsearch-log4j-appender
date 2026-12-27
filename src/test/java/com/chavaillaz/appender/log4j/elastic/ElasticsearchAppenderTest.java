@@ -18,6 +18,7 @@ import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch._types.Refresh;
 import co.elastic.clients.elasticsearch.core.search.Hit;
 import co.elastic.clients.elasticsearch.security.CreateApiKeyRequest;
+import co.elastic.clients.transport.Version;
 import org.apache.hc.core5.http.io.HttpRequestHandler;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
@@ -45,9 +46,10 @@ class ElasticsearchAppenderTest {
     // Default user and password for the docker image from Elastic
     public static final String ELASTICSEARCH_USERNAME = "elastic";
     public static final String ELASTICSEARCH_PASSWORD = "changeme";
+    // The version of the client, set in the POM
     public static final DockerImageName ELASTICSEARCH_IMAGE = DockerImageName
             .parse("docker.elastic.co/elasticsearch/elasticsearch")
-            .withTag("9.5.5");
+            .withTag(Version.VERSION.toString());
 
     // A single cluster for every test, starting one taking most of their time
     private static final ElasticsearchContainer CONTAINER = new ElasticsearchContainer(ELASTICSEARCH_IMAGE);
