@@ -33,13 +33,15 @@ updates:
       - dependency-name: "tools.jackson:jackson-bom"
         update-types: [ "version-update:semver-major" ]
 
-  # The actions the workflows run on, whose major tag is what is pinned, so that only the next major shows up
+  # The actions the workflows run on. Those of GitHub are pinned at their major tag, so that only the next major
+  # shows up, and those of anyone else at a commit, which nobody can move: every later version of theirs shows up,
+  # the comment naming it being updated along with the commit
   - package-ecosystem: github-actions
     # The root alone covers the workflows, not the composite action they set the build up through
     directories: [ "/", "/.github/actions/*" ]
     schedule:
       interval: monthly
     groups:
-      # A single group, every update being a major one, so that the workflows move together as they did by hand
+      # A single group, so that the workflows move together as they did by hand
       actions:
         patterns: [ "*" ]
