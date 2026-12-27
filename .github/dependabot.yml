@@ -5,7 +5,7 @@ updates:
     directory: "/"
     schedule:
       interval: monthly
-    # Only the majors wait here, the grouped one being merged as soon as its build passes
+    # Only an update whose build fails waits here, any other being merged as soon as its build passes
     open-pull-requests-limit: 10
     groups:
       # One pull request for everything compatible, a major update coming on its own, so that it lands as its
@@ -23,6 +23,14 @@ updates:
       - dependency-name: "co.elastic.clients:elasticsearch-java"
         update-types: [ "version-update:semver-major" ]
       - dependency-name: "co.elastic.clients:elasticsearch-rest5-client"
+        update-types: [ "version-update:semver-major" ]
+      # The base library, released along with the appender, and the libraries an application gets with it, whose next
+      # major changes what the appender asks of an application as well
+      - dependency-name: "com.chavaillaz:common-log4j-appender"
+        update-types: [ "version-update:semver-major" ]
+      - dependency-name: "org.apache.httpcomponents.client5:httpclient5"
+        update-types: [ "version-update:semver-major" ]
+      - dependency-name: "tools.jackson:jackson-bom"
         update-types: [ "version-update:semver-major" ]
 
   # The actions the workflows run on, whose major tag is what is pinned, so that only the next major shows up
