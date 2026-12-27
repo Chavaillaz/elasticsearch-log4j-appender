@@ -11,8 +11,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
@@ -36,8 +38,6 @@ import com.chavaillaz.appender.DeliveryOptions;
 
 @DisplayName("ElasticsearchConfiguration")
 class ElasticsearchConfigurationTest {
-
-    private static final DateTimeFormatter DAILY = DateTimeFormatter.ofPattern("-yyyy.MM.dd");
 
     @Test
     @DisplayName("Names the index after the date, in the format of its suffix")
@@ -292,7 +292,11 @@ class ElasticsearchConfigurationTest {
                 otherSetting("host", builder -> builder.host("other")),
                 otherSetting("environment", builder -> builder.environment("other")),
                 otherSetting("index", builder -> builder.index("other")),
-                otherSetting("indexSuffix", builder -> builder.indexSuffix(DateTimeFormatter.ofPattern("-yyyy"))),
+                otherSetting("indexSuffix", builder -> builder.indexSuffix(DateTimeFormatter.ofPattern("-yyyy", Locale.ROOT))),
+                otherSetting("locale of indexSuffix", builder -> builder.indexSuffix(
+                        DateTimeFormatter.ofPattern("-yyyy.MM.dd", Locale.FRENCH))),
+                otherSetting("zone of indexSuffix", builder -> builder.indexSuffix(
+                        DateTimeFormatter.ofPattern("-yyyy.MM.dd", Locale.ROOT).withZone(ZoneOffset.UTC))),
                 otherSetting("url", builder -> builder.url("https://other:9200")),
                 otherSetting("urlTrusted", builder -> builder.urlTrusted(false)),
                 otherSetting("user", builder -> builder.user("other")),
@@ -379,7 +383,7 @@ class ElasticsearchConfigurationTest {
                 .host("host")
                 .environment("environment")
                 .index("logs")
-                .indexSuffix(DAILY)
+                .indexSuffix(DateTimeFormatter.ofPattern("-yyyy.MM.dd", Locale.ROOT))
                 .url("https://localhost:9200")
                 .urlTrusted(true)
                 .user("elastic")
