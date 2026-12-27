@@ -1,8 +1,9 @@
 name: Publish
 on:
-  # A release publishes the version of its tag, to Maven Central and to GitHub Packages
+  # A release publishes the version of its tag, to Maven Central and to GitHub Packages. GitHub tells no workflow of
+  # the creation of one saved as a draft first, only of its publication
   release:
-    types: [ created ]
+    types: [ published ]
   # A push to master publishes its snapshot to GitHub Packages once the code quality checks pass on it
   workflow_run:
     workflows: [ Code quality ]
