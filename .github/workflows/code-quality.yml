@@ -44,6 +44,11 @@ jobs:
       - name: Build
         run: mvn -B -Pcoverage verify
 
+      - name: Libraries
+        # What the code is compiled with, whose types the scan below knows nothing of otherwise
+        if: env.HAS_SONAR_TOKEN == 'true' && matrix.java == '21'
+        run: mvn -B dependency:copy-dependencies -DincludeScope=compile -DoutputDirectory=target/libs
+
       - name: SonarQube Scan
         # Analysed once, on the version the appender is compiled for. A Dependabot build reads the Dependabot
         # secrets, where the token is only found once it is copied there, the build itself still saying whether
