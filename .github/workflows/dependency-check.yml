@@ -36,6 +36,9 @@ jobs:
         continue-on-error: true
         with:
           command: monitor
+          # Only the dependencies an application gets as well, and not those the build alone needs. What follows
+          # the two dashes is handed to Maven, which lists them
+          args: -- -Dscope=runtime
 
       - name: Run Snyk to check for vulnerabilities
         # A Dependabot build reads the Dependabot secrets, where the token is only found once it is copied there
@@ -43,7 +46,8 @@ jobs:
         uses: snyk/actions/maven@9adf32b1121593767fc3c057af55b55db032dc04 # v1.0.0
         continue-on-error: true
         with:
-          args: --sarif-file-output=snyk.sarif --include-provided-dependencies=false
+          # The same dependencies as above
+          args: --sarif-file-output=snyk.sarif -- -Dscope=runtime
 
       - name: Upload result to GitHub Code Scanning
         # The scan above is allowed to fail, in which case it wrote no report for this step to upload
