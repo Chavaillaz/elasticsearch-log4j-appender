@@ -11,6 +11,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   # A superseded run is dropped everywhere but on master, whose every push keeps its own status and badge
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+permissions:
+  contents: read
+  # What the scan reads of the pull request it analyses
+  pull-requests: read
 jobs:
   sonarqube:
     name: Java ${{ matrix.java }}
@@ -21,9 +25,10 @@ jobs:
       matrix:
         # The version the appender is compiled for, and the latest long-term support one
         java: [ '21', '25' ]
-    # Read here rather than in the steps needing it, a secret not being readable from the condition skipping them
+    # Read here rather than in the steps needing it, a secret not being readable from the condition skipping them.
+    # They alone are given the token itself, which the plugins of the build have no use for
     env:
-      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      HAS_SONAR_TOKEN: ${{ secrets.SONAR_TOKEN != '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -43,14 +48,17 @@ jobs:
         # Analysed once, on the version the appender is compiled for. A Dependabot build reads the Dependabot
         # secrets, where the token is only found once it is copied there, the build itself still saying whether
         # the change compiles and passes the tests and the checkstyle
-        if: env.SONAR_TOKEN != '' && matrix.java == '21'
+        if: env.HAS_SONAR_TOKEN == 'true' && matrix.java == '21'
         uses: sonarsource/sonarqube-scan-action@v8
         env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
 
       - name: SonarQube Quality Gate
         # The gate reads the report the scan above wrote, so it goes wherever the scan went
-        if: env.SONAR_TOKEN != '' && matrix.java == '21'
+        if: env.HAS_SONAR_TOKEN == 'true' && matrix.java == '21'
         uses: sonarsource/sonarqube-quality-gate-action@v1
         timeout-minutes: 5
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
