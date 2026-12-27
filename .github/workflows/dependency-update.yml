@@ -33,10 +33,10 @@ jobs:
           BUILD: ${{ github.event.workflow_run.id }}
         run: |
           # The pull request Dependabot still has open on the commit that was built, a push made since then
-          # having its own builds and its own run of this workflow
-          number=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=$GITHUB_REPOSITORY_OWNER:$BRANCH" |
-            jq -r --arg commit "$COMMIT" \
-              '.[] | select(.user.login == "dependabot[bot]" and .head.sha == $commit) | .number')
+          # having its own builds and its own run of this workflow. Filtered by gh rather than through a pipe, which
+          # would read a broken connection as an empty list
+          number=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=$GITHUB_REPOSITORY_OWNER:$BRANCH" \
+            --jq '.[] | select(.user.login == "dependabot[bot]" and .head.sha == env.COMMIT) | .number')
           if [ -z "$number" ]; then
             echo "No pull request of Dependabot stands on $COMMIT"
             exit 0
@@ -47,11 +47,11 @@ jobs:
           echo "$builds" | jq -r '.workflow_runs[] | "\(.name): \(.status) \(.conclusion // "")"'
 
           # The build this run answers has to be among them, so that a listing answering nothing, of which an
-          # empty one cannot be told apart, is not read as a build that passed
+          # empty one cannot be told apart, fails this run instead of being read as a build that passed
           if [ "$(echo "$builds" | jq --argjson build "$BUILD" \
               '[.workflow_runs[] | select(.id == $build)] | length')" != "1" ]; then
             echo "Leaving #$number alone, the build $BUILD that triggered this run not being listed for $COMMIT"
-            exit 0
+            exit 1
           fi
 
           running=$(echo "$builds" | jq '[.workflow_runs[] | select(.status != "completed")] | length')
@@ -68,7 +68,7 @@ jobs:
             exit 0
           fi
 
-          gh pr merge "$number" --repo "$GITHUB_REPOSITORY" --squash --delete-branch
+          gh pr merge "$number" --repo "$GITHUB_REPOSITORY" --squash --delete-branch --match-head-commit "$COMMIT"
 
           # A merge made with the token of this workflow starts no workflow on master, unlike a push of anyone else:
           # GitHub only lets that token start one through a dispatch. The builds of a push are started that way, and
