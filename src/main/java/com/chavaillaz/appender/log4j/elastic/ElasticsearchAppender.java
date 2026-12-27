@@ -96,8 +96,7 @@ public class ElasticsearchAppender extends AbstractLogDeliveryAppender<Elasticse
         private @Nullable String user;
 
         /**
-         * The password, which the status logger lists hashed among the attributes of the appender, as the API
-         * key, rather than as given.
+         * The password, which the status logger masks among the attributes of the appender, as it does the API key.
          */
         @PluginBuilderAttribute(value = "Password", sensitive = true)
         private @Nullable String password;
