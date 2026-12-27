@@ -9,7 +9,8 @@ on:
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  # A superseded run is dropped everywhere but on master, whose every push keeps its own status and badge
+  # A superseded run is dropped, except on master once it started: there only a run still waiting for the one
+  # before it gives way to a newer one, whose commit contains its own
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 permissions:
   contents: read
