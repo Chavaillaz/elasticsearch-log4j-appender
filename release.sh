@@ -25,17 +25,28 @@ if [ "$(git rev-parse HEAD)" != "$(git rev-parse "origin/${branch}")" ]; then
     exit 1
 fi
 
-echo "Enter version number (x.x.x): "
+# The version the branch builds is the <version> right under <project>, the only one indented once
+currentVersion=$(sed -n 's:^    <version>\(.*\)</version>$:\1:p' pom.xml)
+expectedVersion=${currentVersion%-SNAPSHOT}
+echo "Enter version number (x.x.x) [${expectedVersion}]: "
 read -r newVersion
-case "${newVersion}" in
-    "" | *[!0-9.]* | .* | *. | *..*)
-        echo "Invalid version number: ${newVersion}" >&2
-        exit 1
-        ;;
-esac
+newVersion=${newVersion:-${expectedVersion}}
+if ! printf '%s\n' "${newVersion}" | grep -Eq '^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$'; then
+    echo "Invalid version number: ${newVersion}" >&2
+    exit 1
+fi
 if git show-ref --quiet --verify "refs/tags/${newVersion}"; then
     echo "${newVersion} is tagged already, here or on GitHub" >&2
     exit 1
+fi
+# Maven Central keeps a release for ever, so that any other version than the one the branch builds is entered twice
+if [ "${newVersion}" != "${expectedVersion}" ]; then
+    echo "${branch} builds ${currentVersion}, enter ${newVersion} again to release it all the same: "
+    read -r confirmedVersion
+    if [ "${confirmedVersion}" != "${newVersion}" ]; then
+        echo "${newVersion} is not released" >&2
+        exit 1
+    fi
 fi
 
 # Whatever stops the script before the tag is pushed leaves the branch, its files and the tags as they were
@@ -63,14 +74,15 @@ git commit -m "Release ${newVersion}"
 git tag "${newVersion}"
 git reset HEAD~1
 git checkout pom.xml
-# Master moves to the next minor version, Maven sorting the snapshot of a version before its release, unless it
-# builds a later minor or major already: after a patch release, or while preparing the next major. The version it
-# builds is the <version> right under <project>, the only one indented once
-masterVersion=$(sed -n 's:^    <version>\(.*\)</version>$:\1:p' pom.xml)
-nextVersion=$(awk -v released="${newVersion}" -v current="${masterVersion}" 'BEGIN {
-    split(released, r, "."); split(current, c, "[.-]")
-    if (c[1] + 0 > r[1] + 0 || c[1] + 0 == r[1] + 0 && c[2] + 0 > r[2] + 0) exit
-    printf "%d.%d.0-SNAPSHOT", r[1], r[2] + 1
+# Master moves to the next minor version, Maven sorting the snapshot of a version before its release, and the branch
+# of an earlier version to the next patch, the next minor being the one of master. A later version is kept: the one
+# master builds already after a patch release, or while preparing the next major
+nextVersion=$(awk -v branch="${branch}" -v released="${newVersion}" -v current="${currentVersion}" 'BEGIN {
+    split(released, n, "."); split(current, c, "[.-]")
+    if (branch == "master") { n[2]++; n[3] = 0 } else n[3]++
+    # Compared up to the first number that differs
+    for (i = 1; i < 3 && c[i] + 0 == n[i] + 0; i++);
+    if (c[i] + 0 < n[i] + 0) printf "%d.%d.%d-SNAPSHOT", n[1], n[2], n[3]
 }')
 if [ -n "${nextVersion}" ]; then
     mvn versions:set -DnewVersion="${nextVersion}" -DgenerateBackupPoms=false
