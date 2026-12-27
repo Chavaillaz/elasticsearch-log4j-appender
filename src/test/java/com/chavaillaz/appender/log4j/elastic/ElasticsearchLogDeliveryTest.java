@@ -16,6 +16,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.format.DateTimeFormatter;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -72,6 +73,22 @@ class ElasticsearchLogDeliveryTest {
     private static final Map<String, Object> FIRST = Map.of("logmessage", "first");
     private static final Map<String, Object> SECOND = Map.of("logmessage", "second");
     private static final Map<String, Object> THIRD = Map.of("logmessage", "third");
+
+    /**
+     * A document holding itself, which cannot be written.
+     */
+    private static final Map<String, Object> CYCLIC = new HashMap<>();
+
+    /**
+     * A document whose writing fails with an error rather than an exception.
+     */
+    private static final Map<String, Object> OVERFLOWING = Map.of("values", (Iterable<?>) () -> {
+        throw new StackOverflowError();
+    });
+
+    static {
+        CYCLIC.put("self", CYCLIC);
+    }
 
     private static BulkResponseItem indexed() {
         return BulkResponseItem.of(item -> item
@@ -502,6 +519,71 @@ class ElasticsearchLogDeliveryTest {
 
             // Then: whether the client reads the refusal, or first fails to send the rest
             assertThat(result).succeedsWithin(Duration.ofSeconds(30)).isEqualTo(TransmissionResult.success());
+        }
+    }
+
+    @Test
+    @DisplayName("Refuses the documents that cannot be written on their own, sending the others")
+    void testUnwritableDocumentsAreRefusedAlone() throws Exception {
+        // Given
+        List<String> received = new CopyOnWriteArrayList<>();
+        HttpRequestHandler handler = (request, response, context) -> {
+            received.add(EntityUtils.toString(request.getEntity()));
+            response.setEntity(FakeNode.SUCCESS);
+        };
+        try (FakeNode node = new FakeNode(handler);
+             ElasticsearchLogDelivery delivery = createDelivery(node.url(), DeliveryOptions.defaults())) {
+
+            // When
+            var result = delivery.sendBulk(List.of(OVERFLOWING, FIRST, CYCLIC, SECOND)).get(10, TimeUnit.SECONDS);
+
+            // Then: the others in a single request, as usual
+            assertThat(result).isInstanceOf(TransmissionResult.PartialFailure.class);
+            var partial = (TransmissionResult.PartialFailure<Map<String, Object>>) result;
+            assertThat(partial.rejected()).containsExactly(OVERFLOWING, CYCLIC);
+            assertThat(partial.cause()).isInstanceOf(StackOverflowError.class);
+            assertThat(received).singleElement().asString().contains("first", "second");
+        }
+    }
+
+    @Test
+    @DisplayName("Hands back the documents the cluster refuses along with those that cannot be written")
+    void testUnwritableDocumentsAmongRefusedOnes() throws Exception {
+        // Given: a node refusing the second of the others, then both of them
+        String created = "{\"create\": {\"_index\": \"ha\", \"status\": 201}}";
+        String refused = "{\"create\": {\"_index\": \"ha\", \"status\": 400, \"error\": {\"type\": \"document_parsing_exception\"}}}";
+        Iterator<String> items = List.of(created + "," + refused, refused + "," + refused).iterator();
+        HttpRequestHandler handler = (request, response, context) -> response.setEntity(new StringEntity(
+                "{\"errors\": true, \"took\": 1, \"items\": [" + items.next() + "]}", ContentType.APPLICATION_JSON));
+        try (FakeNode node = new FakeNode(handler);
+             ElasticsearchLogDelivery delivery = createDelivery(node.url(), DeliveryOptions.defaults())) {
+
+            // When
+            var partly = delivery.sendBulk(List.of(CYCLIC, FIRST, SECOND)).get(10, TimeUnit.SECONDS);
+            var altogether = delivery.sendBulk(List.of(CYCLIC, FIRST, SECOND)).get(10, TimeUnit.SECONDS);
+
+            // Then
+            assertThat(((TransmissionResult.PartialFailure<Map<String, Object>>) partly).rejected()).containsExactly(CYCLIC, SECOND);
+            assertThat(altogether).isInstanceOf(TransmissionResult.Failure.class);
+        }
+    }
+
+    @Test
+    @DisplayName("Ends the request of the others once their transmission is given up on")
+    void testRequestWithoutUnwritableDocumentsEnds() throws Exception {
+        // Given: a node never answering
+        try (ServerSocket node = new ServerSocket(0);
+             ElasticsearchLogDelivery delivery = createDelivery("http://localhost:" + node.getLocalPort(), DeliveryOptions.defaults())) {
+            node.setSoTimeout(10_000);
+            CompletableFuture<TransmissionResult<Map<String, Object>>> result = delivery.sendBulk(List.of(CYCLIC, FIRST));
+            try (Socket connection = node.accept()) {
+
+                // When
+                result.cancel(true);
+
+                // Then
+                awaitClose(connection);
+            }
         }
     }
 

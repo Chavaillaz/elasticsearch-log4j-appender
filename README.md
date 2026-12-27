@@ -132,6 +132,9 @@ sent again in two halves, one after the other, and so on down to a single docume
 other: a warning of the status logger tells when a lower `MaxRequestBytes` would avoid this. The halves share the
 `TransmissionTimeout` of a single request, and the documents no time is left for are sent again later.
 
+A document that cannot be written as JSON, one of another `Converter` referring to itself for instance, is refused
+on its own, like one Elasticsearch refuses: the others are sent without it.
+
 A bulk request left without an answer for 80% of `TransmissionTimeout`, 48 seconds by default, or for a minute
 when it is `0`, fails and has its connection closed. A node or a proxy that hangs while keeping its connections
 open would otherwise end up with all those of the client, and nothing be sent any more once it answers again.

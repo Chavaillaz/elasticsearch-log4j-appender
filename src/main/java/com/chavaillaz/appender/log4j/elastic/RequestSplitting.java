@@ -60,7 +60,7 @@ final class RequestSplitting<T> {
     private boolean failed;
 
     /**
-     * The documents refused so far, in their order.
+     * The documents refused so far.
      */
     private final List<T> rejected = new ArrayList<>();
 
