@@ -169,7 +169,9 @@ public final class ElasticsearchUtils {
      */
     private static Rest5ClientBuilder createClientBuilder(String url, TlsStrategy tlsStrategy, int connections,
                                                           Timeout timeout, Consumer<Thread> threads) {
+        String path = toPath(url);
         return Rest5Client.builder(toHost(url))
+                .setPathPrefix(path.isEmpty() ? "/" : path)
                 // The timeout of the request applies over HTTP/1.1, the one of the connection over HTTP/2
                 .setRequestConfigCallback(request -> request.setResponseTimeout(timeout))
                 .setConnectionConfigCallback(connection -> connection
@@ -257,7 +259,8 @@ public final class ElasticsearchUtils {
     /**
      * Parses the address of Elasticsearch.
      *
-     * @param url The address, in the format {@code scheme://host:port}, the scheme defaulting to {@code http}
+     * @param url The address, in the format {@code scheme://host:port}, the scheme defaulting to {@code http},
+     *            followed by the path a proxy serves Elasticsearch under, if any
      * @return The host to send the requests to
      * @throws IllegalArgumentException If the address is not in that format
      */
@@ -266,11 +269,27 @@ public final class ElasticsearchUtils {
             // Without the address, whose credentials would be printed
             throw new IllegalArgumentException("Invalid URL of Elasticsearch: the credentials go to User and Password, or ApiKey");
         }
+        String path = toPath(url);
         try {
-            return HttpHost.create(url);
+            // No colon before the path, for the scheme of http:/localhost not to be taken for the host, and no double
+            // slash in it, for what follows not to be taken for another host by HttpClient
+            if (!url.matches("([^/]*://)?[^/]*([^/:]/[^?#\\s]*)?") || path.contains("//")) {
+                throw new URISyntaxException(url, "Expected a host, and only a path after it");
+            }
+            return HttpHost.create(url.substring(0, url.length() - path.length()));
         } catch (URISyntaxException e) {
             throw new IllegalArgumentException("Invalid URL of Elasticsearch: " + url, e);
         }
+    }
+
+    /**
+     * Gets the path of the address of Elasticsearch, what follows the scheme, if any, and the host.
+     *
+     * @param url The address
+     * @return The path, empty for none
+     */
+    private static String toPath(String url) {
+        return url.replaceFirst("^([^/]*://)?[^/]*", "");
     }
 
     /**

@@ -542,6 +542,32 @@ class ElasticsearchLogDeliveryTest {
         }
     }
 
+    @ParameterizedTest(name = "{1} for \"{0}\"")
+    @CsvSource({
+            "'', /_bulk",
+            "/, /_bulk",
+            "/search, /search/_bulk",
+            "/search/, /search/_bulk"
+    })
+    @DisplayName("Sends the requests under the path of the address, if any")
+    void testPathOfTheAddress(String path, String expected) throws Exception {
+        // Given
+        AtomicReference<String> received = new AtomicReference<>();
+        HttpRequestHandler handler = (request, response, context) -> {
+            received.set(request.getPath());
+            response.setEntity(FakeNode.SUCCESS);
+        };
+        try (FakeNode node = new FakeNode(handler);
+             ElasticsearchLogDelivery delivery = createDelivery(node.url() + path, DeliveryOptions.defaults())) {
+
+            // When
+            assertThat(delivery.sendBulk(List.of(FIRST))).succeedsWithin(Duration.ofSeconds(10));
+
+            // Then
+            assertThat(received).hasValue(expected);
+        }
+    }
+
     @Test
     @DisplayName("Leaves it to the library to send a refused request again")
     void testRefusedRequestIsSentOnce() throws Exception {
