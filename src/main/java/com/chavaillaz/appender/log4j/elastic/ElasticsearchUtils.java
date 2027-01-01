@@ -39,6 +39,13 @@ import com.chavaillaz.appender.DeliveryOptions;
 public final class ElasticsearchUtils {
 
     /**
+     * The time a connection has to open, and as much for its TLS handshake. The Elasticsearch client gives them a
+     * second each: too short for a slow handshake, and for a machine out of reach for a minute, the attempts to
+     * send a document being over, and the document discarded, before it is back.
+     */
+    private static final Timeout CONNECT_TIMEOUT = Timeout.ofSeconds(10);
+
+    /**
      * The start of the name of the threads of a client, by which the appender knows what its own one logs. Those
      * of the appender for OpenSearch start alike, for neither to send what the client of the other logs.
      */
@@ -158,7 +165,9 @@ public final class ElasticsearchUtils {
         return Rest5Client.builder(toHost(url))
                 // The timeout of the request applies over HTTP/1.1, the one of the connection over HTTP/2
                 .setRequestConfigCallback(request -> request.setResponseTimeout(timeout))
-                .setConnectionConfigCallback(connection -> connection.setSocketTimeout(timeout))
+                .setConnectionConfigCallback(connection -> connection
+                        .setConnectTimeout(CONNECT_TIMEOUT)
+                        .setSocketTimeout(timeout))
                 .setConnectionManagerCallback(connectionManager -> connectionManager
                         .setMaxConnPerRoute(connections)
                         .setMaxConnTotal(connections)
