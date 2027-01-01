@@ -171,6 +171,9 @@ public final class ElasticsearchUtils {
                 .setConnectionManagerCallback(connectionManager -> connectionManager
                         .setMaxConnPerRoute(connections)
                         .setMaxConnTotal(connections)
+                        // Giving up on a request closes its connection, which must serve no other one: since HttpClient
+                        // 5.7, those over HTTP/2 share theirs by default
+                        .setMessageMultiplexing(false)
                         .setTlsStrategy(createTlsStrategy(sslContext)))
                 .setHttpClientConfigCallback(httpClient -> {
                     RequestCancellation.addTo(httpClient);
