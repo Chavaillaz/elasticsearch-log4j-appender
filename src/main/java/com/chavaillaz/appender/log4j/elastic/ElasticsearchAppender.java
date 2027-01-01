@@ -89,7 +89,7 @@ public class ElasticsearchAppender extends AbstractLogDeliveryAppender<Elasticse
 
         @PluginBuilderAttribute("Url")
         @Required(message = "No URL of Elasticsearch provided")
-        private String url;
+        private @Nullable String url;
 
         @PluginBuilderAttribute("UrlTrusted")
         private boolean urlTrusted = false;
@@ -139,9 +139,9 @@ public class ElasticsearchAppender extends AbstractLogDeliveryAppender<Elasticse
          * The address of Elasticsearch, in the format {@code scheme://host:port}, which the appender requires. It is
          * refused with credentials, which go to the user and the password, or to the API key.
          *
-         * @return The address
+         * @return The address, or {@code null} while it is not set
          */
-        public String getUrl() {
+        public @Nullable String getUrl() {
             return url;
         }
 
