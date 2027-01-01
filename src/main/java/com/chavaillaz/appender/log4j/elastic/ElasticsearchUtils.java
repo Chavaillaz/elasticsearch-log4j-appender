@@ -29,6 +29,7 @@ import org.apache.hc.core5.http.message.BasicHeader;
 import org.apache.hc.core5.http.nio.ssl.TlsStrategy;
 import org.apache.hc.core5.ssl.SSLContexts;
 import org.apache.hc.core5.util.Timeout;
+import org.apache.logging.log4j.core.net.ssl.SslConfiguration;
 import org.jspecify.annotations.Nullable;
 
 import com.chavaillaz.appender.DeliveryOptions;
@@ -78,7 +79,8 @@ public final class ElasticsearchUtils {
     static ElasticsearchAsyncClient createClient(ElasticsearchConfiguration configuration, Consumer<Thread> threads) {
         DeliveryOptions options = configuration.getDeliveryOptions();
         Rest5ClientBuilder builder = createClientBuilder(configuration.getUrl(),
-                configuration.isUrlTrusted() ? createPermissiveContext() : null,
+                createTlsStrategy(configuration.isUrlTrusted() ? createPermissiveContext() : null,
+                        configuration.getSsl()),
                 Math.max(options.maxConcurrentTransmissions(), DEFAULT_MAX_CONN_PER_ROUTE),
                 answerTimeout(options), threads);
         String apiKey = configuration.getApiKey();
@@ -101,7 +103,8 @@ public final class ElasticsearchUtils {
      * @return The Elasticsearch client with the given configuration
      */
     public static ElasticsearchAsyncClient createClient(String url, SSLContext sslContext, String username, String password) {
-        return createClient(createClientBuilder(url, sslContext, DEFAULT_MAX_CONN_PER_ROUTE, Timeout.DISABLED, thread -> {})
+        return createClient(createClientBuilder(url, createTlsStrategy(sslContext, null), DEFAULT_MAX_CONN_PER_ROUTE,
+                Timeout.DISABLED, thread -> {})
                 .setDefaultHeaders(new Header[]{basicAuthorization(username, password)})
                 .build());
     }
@@ -115,7 +118,8 @@ public final class ElasticsearchUtils {
      * @return The Elasticsearch client with the given configuration
      */
     public static ElasticsearchAsyncClient createClient(String url, SSLContext sslContext, String apiKey) {
-        return createClient(createClientBuilder(url, sslContext, DEFAULT_MAX_CONN_PER_ROUTE, Timeout.DISABLED, thread -> {})
+        return createClient(createClientBuilder(url, createTlsStrategy(sslContext, null), DEFAULT_MAX_CONN_PER_ROUTE,
+                Timeout.DISABLED, thread -> {})
                 .setDefaultHeaders(new Header[]{apiKeyAuthorization(apiKey)})
                 .build());
     }
@@ -153,14 +157,13 @@ public final class ElasticsearchUtils {
      * Creates the builder of a REST client, whose requests give their connection back when they are cancelled.
      *
      * @param url         The URL of the Elasticsearch instance to reach
-     * @param sslContext  The secure socket protocol implementation, used without verifying the host name, or
-     *                    {@code null} for the one of the JVM, verifying it
+     * @param tlsStrategy The strategy opening the connections over TLS
      * @param connections The number of connections, each serving a request at a time
      * @param timeout     The time a request waits for its answer before failing, if any
      * @param threads     The recipient of its threads, each as it is created
      * @return The builder of the REST client, without credentials
      */
-    private static Rest5ClientBuilder createClientBuilder(String url, @Nullable SSLContext sslContext, int connections,
+    private static Rest5ClientBuilder createClientBuilder(String url, TlsStrategy tlsStrategy, int connections,
                                                           Timeout timeout, Consumer<Thread> threads) {
         return Rest5Client.builder(toHost(url))
                 // The timeout of the request applies over HTTP/1.1, the one of the connection over HTTP/2
@@ -174,7 +177,7 @@ public final class ElasticsearchUtils {
                         // Giving up on a request closes its connection, which must serve no other one: since HttpClient
                         // 5.7, those over HTTP/2 share theirs by default
                         .setMessageMultiplexing(false)
-                        .setTlsStrategy(createTlsStrategy(sslContext)))
+                        .setTlsStrategy(tlsStrategy))
                 .setHttpClientConfigCallback(httpClient -> {
                     RequestCancellation.addTo(httpClient);
                     EarlyAnswer.addTo(httpClient);
@@ -197,11 +200,12 @@ public final class ElasticsearchUtils {
      * Creates the strategy opening the connections over TLS.
      *
      * @param sslContext The secure socket protocol implementation, used without verifying the host name, or
-     *                   {@code null} for the one of the JVM, verifying it
+     *                   {@code null} for the one of the SSL configuration, verifying it
+     * @param ssl        The SSL configuration, or {@code null} for the one of the JVM
      * @return The TLS strategy
      * @throws IllegalStateException If the JDK cannot create the one of the JVM
      */
-    private static TlsStrategy createTlsStrategy(@Nullable SSLContext sslContext) {
+    private static TlsStrategy createTlsStrategy(@Nullable SSLContext sslContext, @Nullable SslConfiguration ssl) {
         if (sslContext != null) {
             // HttpClient alone verifies the host name, and accepts any, where the JDK would refuse another one
             return new DefaultClientTlsStrategy(sslContext, HostnameVerificationPolicy.CLIENT, NoopHostnameVerifier.INSTANCE);
@@ -209,11 +213,24 @@ public final class ElasticsearchUtils {
         try {
             // HttpClient verifies the host name rather than the JDK, which its versions 5.6 to 5.6.3 do not ask to
             // (CVE-2026-71290), and which refuses any host with an underscore, whatever its certificate
-            return new DefaultClientTlsStrategy(SSLContext.getDefault(), HostnameVerificationPolicy.CLIENT,
+            return new DefaultClientTlsStrategy(getSslContext(ssl), HostnameVerificationPolicy.CLIENT,
                     HttpsSupport.getDefaultHostnameVerifier());
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("No SSL context could be created", e);
         }
+    }
+
+    /**
+     * Gets the SSL context verifying the certificates of Elasticsearch, with the authorities to trust.
+     *
+     * @param ssl The SSL configuration to take it from, or {@code null} for the one of the JVM
+     * @return The SSL context
+     * @throws GeneralSecurityException If the JDK cannot create its own one
+     */
+    private static SSLContext getSslContext(@Nullable SslConfiguration ssl) throws GeneralSecurityException {
+        SSLContext context = ssl != null ? ssl.getSslContext() : null;
+        // Log4j2 holds none when it could not even create the one of the JVM, which then fails here, saying why
+        return context != null ? context : SSLContext.getDefault();
     }
 
     /**
