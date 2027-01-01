@@ -112,6 +112,11 @@ An attribute takes its value from the environment through the lookups of Log4j2:
 reads the variable `ELASTIC_URL`, and `Application="${env:APP:-unknown}"` falls back to `unknown` while `APP`
 is unset. Versions before 4.0 read the defaults of several attributes from such variables themselves.
 
+A document holds `datetime`, `host`, `environment`, `application`, `logger`, `level`, `logmessage` and `thread`, with
+`class` and `stacktrace` for an exception, and each entry of the `ThreadContext` as a field of its own. The
+[common library](https://github.com/chavaillaz/common-log4j-appender#5-conversion-optional) details them, the length
+they are cut at, and how to write others by extending `DefaultLogConverter`.
+
 The documents the appender gives up on reach an appender of Log4j2 nested in its element, as lines of JSON: a
 `RollingFile` writing the message alone (`%m%n`) keeps them as newline-delimited JSON, rotated, compressed, with
 the permissions and the retention it is given (see the
