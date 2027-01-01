@@ -126,6 +126,13 @@ default), so that the documents piling up during an outage are sent back in seve
 in a single one Elasticsearch refuses for its size: raise it along with that setting, or lower it for a
 cluster accepting less, or for a proxy in front of it, such as nginx (1MB by default).
 
+The attempts `MaxConsecutiveFailures` allows are used up in some 25 seconds by default when the cluster refuses the
+connections. One away for longer, while it restarts for instance, costs the documents logged at the beginning of
+that time, which go to the nested appender if any. Raise this setting to ride out a longer outage, up to `2147483647`
+to keep the documents until `MaxPendingDocuments` or `MaxPendingBytes` is reached. A document the cluster never
+accepts, for a mapping conflict for instance, is then retried for good, each attempt holding the other documents back
+for up to `MaxRetryBackoff`.
+
 The size of a request is an estimate, which leaves out the characters JSON escapes, such as the line feeds of a
 stack trace. A request refused for its size all the same, or cut short by a node closing the connection on it, is
 sent again in two halves, one after the other, and so on down to a single document, which is then refused like any
