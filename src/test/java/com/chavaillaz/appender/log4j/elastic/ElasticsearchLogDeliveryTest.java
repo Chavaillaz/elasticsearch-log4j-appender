@@ -8,8 +8,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketAddress;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.nio.file.Path;
@@ -20,11 +22,14 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.Phaser;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -43,16 +48,32 @@ import co.elastic.clients.elasticsearch.core.bulk.OperationType;
 import org.apache.hc.core5.http.ClassicHttpRequest;
 import org.apache.hc.core5.http.ClassicHttpResponse;
 import org.apache.hc.core5.http.ContentType;
+import org.apache.hc.core5.http.EntityDetails;
 import org.apache.hc.core5.http.HttpEntity;
 import org.apache.hc.core5.http.HttpException;
 import org.apache.hc.core5.http.HttpHeaders;
+import org.apache.hc.core5.http.HttpRequest;
 import org.apache.hc.core5.http.HttpStatus;
+import org.apache.hc.core5.http.Message;
+import org.apache.hc.core5.http.URIScheme;
+import org.apache.hc.core5.http.impl.bootstrap.HttpAsyncServer;
 import org.apache.hc.core5.http.impl.io.DefaultBHttpServerConnection;
 import org.apache.hc.core5.http.io.HttpRequestHandler;
 import org.apache.hc.core5.http.io.entity.EntityTemplate;
 import org.apache.hc.core5.http.io.entity.EntityUtils;
 import org.apache.hc.core5.http.io.entity.StringEntity;
 import org.apache.hc.core5.http.message.BasicClassicHttpResponse;
+import org.apache.hc.core5.http.nio.AsyncRequestConsumer;
+import org.apache.hc.core5.http.nio.AsyncServerRequestHandler;
+import org.apache.hc.core5.http.nio.entity.DiscardingEntityConsumer;
+import org.apache.hc.core5.http.nio.support.AsyncResponseBuilder;
+import org.apache.hc.core5.http.nio.support.BasicRequestConsumer;
+import org.apache.hc.core5.http.protocol.HttpContext;
+import org.apache.hc.core5.http.protocol.HttpCoreContext;
+import org.apache.hc.core5.http2.HttpVersionPolicy;
+import org.apache.hc.core5.http2.impl.nio.bootstrap.H2ServerBootstrap;
+import org.apache.hc.core5.http2.ssl.H2ServerTlsStrategy;
+import org.apache.hc.core5.io.CloseMode;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.status.StatusConsoleListener;
 import org.apache.logging.log4j.status.StatusLogger;
@@ -320,6 +341,58 @@ class ElasticsearchLogDeliveryTest {
 
             // Then: the node can no longer write its answer
             assertThat(closed.await(10, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
+    @DisplayName("Sends each request over a connection of its own, for one given up on to leave the others alone")
+    void testConnectionIsNotShared(@TempDir Path directory) throws Exception {
+        // Given: a node answering a first request over HTTP/2, which leaves a connection open, and no other one
+        BlockingQueue<SocketAddress> connections = new LinkedBlockingQueue<>();
+        HttpAsyncServer node = H2ServerBootstrap.bootstrap()
+                .setCanonicalHostName("localhost")
+                .setVersionPolicy(HttpVersionPolicy.FORCE_HTTP_2)
+                .setTlsStrategy(new H2ServerTlsStrategy(FakeNode.createSslContext(directory, "localhost")))
+                .register("*", new AsyncServerRequestHandler<Message<HttpRequest, Void>>() {
+
+                    private final AtomicBoolean answered = new AtomicBoolean();
+
+                    @Override
+                    public AsyncRequestConsumer<Message<HttpRequest, Void>> prepare(HttpRequest request, EntityDetails entity,
+                                                                                HttpContext context) {
+                        return new BasicRequestConsumer<>(new DiscardingEntityConsumer<>());
+                    }
+
+                    @Override
+                    public void handle(Message<HttpRequest, Void> request, ResponseTrigger trigger, HttpContext context)
+                            throws HttpException, IOException {
+                        connections.add(HttpCoreContext.cast(context).getEndpointDetails().getRemoteAddress());
+                        if (answered.compareAndSet(false, true)) {
+                            trigger.submitResponse(AsyncResponseBuilder.create(HttpStatus.SC_OK)
+                                    .addHeader("X-Elastic-Product", "Elasticsearch")
+                                    .setEntity("{\"errors\":false,\"took\":1,\"items\":[]}", ContentType.APPLICATION_JSON)
+                                    .build(), context);
+                        }
+                    }
+
+                })
+                .create();
+        node.start();
+        InetSocketAddress address = (InetSocketAddress) node.listen(new InetSocketAddress(0), URIScheme.HTTPS).get().getAddress();
+        try (ElasticsearchLogDelivery delivery = createDelivery("https://localhost:" + address.getPort(), DeliveryOptions.defaults())) {
+            assertThat(delivery.sendBulk(List.of(FIRST))).succeedsWithin(Duration.ofSeconds(10));
+            connections.take();
+
+            // When
+            delivery.sendBulk(List.of(SECOND));
+            SocketAddress second = connections.poll(10, TimeUnit.SECONDS);
+            delivery.sendBulk(List.of(THIRD));
+            SocketAddress third = connections.poll(10, TimeUnit.SECONDS);
+
+            // Then
+            assertThat(third).isNotNull().isNotEqualTo(second);
+        } finally {
+            node.close(CloseMode.IMMEDIATE);
         }
     }
 
