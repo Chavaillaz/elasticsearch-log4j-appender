@@ -35,6 +35,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.elasticsearch.ElasticsearchContainer;
 import org.testcontainers.utility.DockerImageName;
 
@@ -51,8 +52,13 @@ class ElasticsearchAppenderTest {
             .parse("docker.elastic.co/elasticsearch/elasticsearch")
             .withTag(Version.VERSION.toString());
 
-    // A single cluster for every test, starting one taking most of their time
-    private static final ElasticsearchContainer CONTAINER = new ElasticsearchContainer(ELASTICSEARCH_IMAGE);
+    // A single cluster for every test, starting one taking most of their time. It creates its security index by itself
+    // just after its start, and refuses a login meanwhile unless it accepted one before, which this waits for
+    private static final ElasticsearchContainer CONTAINER = new ElasticsearchContainer(ELASTICSEARCH_IMAGE)
+            .waitingFor(Wait.forHttps("/")
+                    .forPort(9200)
+                    .allowInsecure()
+                    .withBasicCredentials(ELASTICSEARCH_USERNAME, ELASTICSEARCH_PASSWORD));
 
     protected static String createApiKey(ElasticsearchClient client) throws IOException {
         return client.security()
