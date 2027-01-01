@@ -324,6 +324,24 @@ class ElasticsearchLogDeliveryTest {
     }
 
     @Test
+    @DisplayName("Waits for a TLS handshake taking seconds")
+    void testSlowHandshake(@TempDir Path directory) throws Exception {
+        // Given: a node accepting a connection
+        try (ServerSocket node = FakeNode.createSslContext(directory, "localhost").getServerSocketFactory().createServerSocket(0);
+             ElasticsearchLogDelivery delivery = createDelivery("https://localhost:" + node.getLocalPort(), DeliveryOptions.defaults())) {
+            delivery.sendBulk(List.of(FIRST));
+            try (Socket connection = node.accept()) {
+
+                // When: it begins the handshake later than the second the client of Elasticsearch waits by default
+                Thread.sleep(3_000);
+
+                // Then: the request comes once the handshake is over
+                assertThat(connection.getInputStream().read()).isNotNegative();
+            }
+        }
+    }
+
+    @Test
     @DisplayName("Closes the connection of a transmission given up on while it opened")
     void testConnectionGivenUpOnEnds(@TempDir Path directory) throws Exception {
         // Given: a node accepting a connection, without beginning the TLS handshake

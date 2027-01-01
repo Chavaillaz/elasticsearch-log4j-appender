@@ -138,7 +138,8 @@ on its own, like one Elasticsearch refuses: the others are sent without it.
 A bulk request left without an answer for 80% of `TransmissionTimeout`, 48 seconds by default, or for a minute
 when it is `0`, fails and has its connection closed. A node or a proxy that hangs while keeping its connections
 open would otherwise end up with all those of the client, and nothing be sent any more once it answers again.
-The next attempt opens a new connection: keep `TransmissionTimeout` long enough for that and for the answer.
+The next attempt opens a new connection, for which it has 10 seconds, and as much for its TLS handshake: keep
+`TransmissionTimeout` long enough for that and for the answer.
 
 The certificate of Elasticsearch is verified unless `UrlTrusted` is set, along with the host it names. Versions
 before 4.0 trusted any certificate, and version 4.0 did not check that host, because of a flaw in its HTTP client
