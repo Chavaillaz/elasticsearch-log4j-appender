@@ -709,6 +709,28 @@ class ElasticsearchLogDeliveryTest {
     }
 
     @Test
+    @DisplayName("Sends the next requests once the threads of its client ended")
+    void testClientIsReplacedOnceItsThreadsEnded() throws Exception {
+        // Given
+        try (FakeNode node = new FakeNode((request, response, context) -> response.setEntity(FakeNode.SUCCESS));
+             ElasticsearchLogDelivery delivery = createDelivery(node.url(), DeliveryOptions.defaults())) {
+            assertThat(delivery.sendBulk(List.of(FIRST))).succeedsWithin(Duration.ofSeconds(10));
+
+            // When: as with an OutOfMemoryError the application survives, leaving out the idle one that started them
+            for (Thread thread : Thread.getAllStackTraces().keySet()) {
+                if (thread.getName().startsWith(ElasticsearchUtils.THREAD_PREFIX) && thread.getState() == Thread.State.RUNNABLE) {
+                    thread.interrupt();
+                    thread.join(10_000);
+                }
+            }
+
+            // Then
+            assertThat(delivery.sendBulk(List.of(SECOND))).succeedsWithin(Duration.ofSeconds(10))
+                    .isEqualTo(TransmissionResult.success());
+        }
+    }
+
+    @Test
     @DisplayName("Names the index after the date of the event, whenever it is sent")
     void testIndexIsNamedAfterTheDateOfTheEvent() throws Exception {
         // Given: a daily index, and an event of a day long gone

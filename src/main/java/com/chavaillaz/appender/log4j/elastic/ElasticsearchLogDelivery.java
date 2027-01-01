@@ -29,6 +29,7 @@ import co.elastic.clients.elasticsearch.core.bulk.FailureStoreStatus;
 import co.elastic.clients.transport.TransportException;
 import co.elastic.clients.util.BinaryData;
 import org.apache.hc.core5.http.HttpStatus;
+import org.apache.hc.core5.io.Closer;
 import org.apache.logging.log4j.Logger;
 import org.apache.logging.log4j.status.StatusLogger;
 import org.jspecify.annotations.Nullable;
@@ -54,12 +55,16 @@ public class ElasticsearchLogDelivery extends AbstractBatchLogDelivery<Elasticse
      */
     private static final int ACTION_OVERHEAD = 26;
 
-    private final ElasticsearchAsyncClient client;
+    /**
+     * The client to send the requests with, only read through {@link #runningClient()}.
+     */
+    private ElasticsearchAsyncClient client;
 
     /**
-     * The threads of the client this delivery creates, interrupted on close, unlike those of a client given to it.
+     * The threads of the client this delivery creates, interrupted on close, that client being replaced once one of
+     * them ended. Empty for a client given to it, which is left as it is.
      */
-    private final Queue<Thread> clientThreads = new ConcurrentLinkedQueue<>();
+    private Queue<Thread> clientThreads = new ConcurrentLinkedQueue<>();
 
     /**
      * The length of the name of the index the documents are sent to, taken once, a date suffix keeping it
@@ -106,11 +111,12 @@ public class ElasticsearchLogDelivery extends AbstractBatchLogDelivery<Elasticse
      */
     private CompletableFuture<TransmissionResult<Map<String, Object>>> sendRequest(List<Map<String, Object>> documents) {
         try {
+            ElasticsearchAsyncClient running = runningClient();
             BulkRequest.Builder builder = new BulkRequest.Builder();
             for (Map<String, Object> document : documents) {
                 String index = indexOf(document);
                 // Written here as the client would, for a failure to do so to be told from one of the request
-                BinaryData json = BinaryData.of(document, client._jsonpMapper());
+                BinaryData json = BinaryData.of(document, running._jsonpMapper());
                 // Created rather than indexed, the only operation a data stream accepts
                 builder.operations(operation -> operation
                         .create(action -> action
@@ -119,7 +125,7 @@ public class ElasticsearchLogDelivery extends AbstractBatchLogDelivery<Elasticse
             }
 
             // Completed by a thread of the client once answered, the library handling the result on its own
-            CompletableFuture<BulkResponse> request = client.bulk(builder.build());
+            CompletableFuture<BulkResponse> request = running.bulk(builder.build());
             CompletableFuture<TransmissionResult<Map<String, Object>>> result = request
                     .thenApply(response -> toResult(documents, response));
             // Cancelled by the library giving up on the transmission, which does not reach the request by itself
@@ -129,6 +135,26 @@ public class ElasticsearchLogDelivery extends AbstractBatchLogDelivery<Elasticse
             // Throwable: writing a document may overflow the stack, or fail with any error of the objects it holds
             return sendWritable(documents, e);
         }
+    }
+
+    /**
+     * Gets the client to send a request with, replacing the one this delivery created once a thread of it ended, with
+     * an {@link OutOfMemoryError} the application survived for instance: HttpClient does not start it again, and leaves
+     * the requests without an answer from then on.
+     *
+     * @return The client
+     */
+    private synchronized ElasticsearchAsyncClient runningClient() {
+        if (clientThreads.stream().anyMatch(thread -> thread.getState() == Thread.State.TERMINATED)) {
+            Queue<Thread> threads = new ConcurrentLinkedQueue<>();
+            ElasticsearchAsyncClient ended = client;
+            client = createClient(getConfiguration(), threads::add);
+            clientThreads = threads;
+            log.warn("Replaced the Elasticsearch client, a thread of which ended, for lack of memory for instance");
+            // Apart, as it waits up to five seconds for the answers its other threads may still receive
+            Thread.startVirtualThread(() -> Closer.closeQuietly(ended));
+        }
+        return client;
     }
 
     /**
@@ -174,7 +200,7 @@ public class ElasticsearchLogDelivery extends AbstractBatchLogDelivery<Elasticse
     private boolean isWritable(Map<String, Object> document) {
         try {
             indexOf(document);
-            BinaryData.of(document, client._jsonpMapper());
+            BinaryData.of(document, runningClient()._jsonpMapper());
             return true;
         } catch (Throwable e) {
             return false;
@@ -306,9 +332,13 @@ public class ElasticsearchLogDelivery extends AbstractBatchLogDelivery<Elasticse
         try {
             super.close(timeout);
         } finally {
-            // Ends the connections at once, for which HttpClient waits up to five seconds otherwise
-            clientThreads.forEach(Thread::interrupt);
-            client.close();
+            synchronized (this) {
+                // Ends the connections at once, for which HttpClient waits up to five seconds otherwise
+                clientThreads.forEach(Thread::interrupt);
+                // Forgotten, for a request still sent after this not to create another client
+                clientThreads.clear();
+            }
+            runningClient().close();
         }
     }
 
