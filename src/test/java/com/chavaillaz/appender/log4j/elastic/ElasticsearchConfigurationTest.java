@@ -18,11 +18,13 @@ import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
+import javax.net.ssl.SSLContext;
 
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.core.LoggerContext;
 import org.apache.logging.log4j.core.config.ConfigurationSource;
 import org.apache.logging.log4j.core.config.xml.XmlConfiguration;
+import org.apache.logging.log4j.core.net.ssl.SslConfiguration;
 import org.apache.logging.log4j.core.util.NetUtils;
 import org.apache.logging.log4j.status.StatusData;
 import org.apache.logging.log4j.status.StatusListener;
@@ -32,6 +34,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import com.chavaillaz.appender.DeliveryOptions;
@@ -260,6 +263,37 @@ class ElasticsearchConfigurationTest {
                 .satisfies(line -> assertThat(line).contains("\"logmessage\":\"saved\""));
     }
 
+    @ParameterizedTest(name = "for {0}, with the element: {1}")
+    @CsvSource({
+            "localhost, true, 1",
+            "localhost, false, 0",
+            "other.example, true, 0"
+    })
+    @DisplayName("Trusts the certificates its Ssl element holds, as long as they name the host")
+    void testCertificatesOfTheSslElementAreTrusted(String host, boolean element, int delivered, @TempDir Path directory)
+            throws Exception {
+        // Given: a node whose certificate the JVM does not trust
+        SSLContext sslContext = FakeNode.createSslContext(directory, host);
+        String ssl = """
+                <Ssl>
+                    <TrustStore location="%s" password="changeit" type="PKCS12"/>
+                </Ssl>
+                """.formatted(directory.resolve("node.p12"));
+        try (FakeNode node = new FakeNode((request, response, context) -> response.setEntity(FakeNode.SUCCESS), sslContext)) {
+            LoggerContext context = startContext("""
+                    <ElasticsearchAppender name="Elasticsearch" Url="%s" MaxConsecutiveFailures="1">%s</ElasticsearchAppender>
+                    """.formatted(node.url(), element ? ssl : ""));
+            ElasticsearchAppender appender = context.getConfiguration().getAppender("Elasticsearch");
+
+            // When
+            context.getLogger("application").info("message");
+            context.stop();
+
+            // Then
+            assertThat(appender.getMetrics().transmittedDocuments()).isEqualTo(delivered);
+        }
+    }
+
     @Test
     @DisplayName("Equals a configuration built with the same settings, with the same hash code")
     void testConfigurationsWithTheSameSettingsAreEqual() {
@@ -299,6 +333,7 @@ class ElasticsearchConfigurationTest {
                         DateTimeFormatter.ofPattern("-yyyy.MM.dd", Locale.ROOT).withZone(ZoneOffset.UTC))),
                 otherSetting("url", builder -> builder.url("https://other:9200")),
                 otherSetting("urlTrusted", builder -> builder.urlTrusted(false)),
+                otherSetting("ssl", builder -> builder.ssl(SslConfiguration.createSSLConfiguration("TLSv1.2", null, null))),
                 otherSetting("user", builder -> builder.user("other")),
                 otherSetting("password", builder -> builder.password("other")),
                 otherSetting("apiKey", builder -> builder.apiKey("other")),
@@ -400,6 +435,7 @@ class ElasticsearchConfigurationTest {
                 .indexSuffix(DateTimeFormatter.ofPattern("-yyyy.MM.dd", Locale.ROOT))
                 .url("https://localhost:9200")
                 .urlTrusted(true)
+                .ssl(SslConfiguration.createSSLConfiguration("TLSv1.3", null, null))
                 .user("elastic")
                 .password("my-password")
                 .apiKey("my-api-key")

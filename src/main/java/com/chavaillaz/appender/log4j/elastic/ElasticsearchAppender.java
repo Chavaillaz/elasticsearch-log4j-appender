@@ -12,7 +12,9 @@ import org.apache.logging.log4j.core.LogEvent;
 import org.apache.logging.log4j.core.config.plugins.Plugin;
 import org.apache.logging.log4j.core.config.plugins.PluginBuilderAttribute;
 import org.apache.logging.log4j.core.config.plugins.PluginBuilderFactory;
+import org.apache.logging.log4j.core.config.plugins.PluginElement;
 import org.apache.logging.log4j.core.config.plugins.validation.constraints.Required;
+import org.apache.logging.log4j.core.net.ssl.SslConfiguration;
 import org.jspecify.annotations.Nullable;
 
 import com.chavaillaz.appender.DeliveryOptions;
@@ -91,6 +93,9 @@ public class ElasticsearchAppender extends AbstractLogDeliveryAppender<Elasticse
 
         @PluginBuilderAttribute("UrlTrusted")
         private boolean urlTrusted = false;
+
+        @PluginElement("Ssl")
+        private @Nullable SslConfiguration ssl;
 
         @PluginBuilderAttribute("User")
         private @Nullable String user;
@@ -225,6 +230,19 @@ public class ElasticsearchAppender extends AbstractLogDeliveryAppender<Elasticse
         }
 
         /**
+         * Sets the certificates to trust rather than those of the JVM, and the one to present to Elasticsearch, if
+         * any. The host name is verified whatever this configuration says of it. Not used at all when any certificate
+         * is trusted.
+         *
+         * @param ssl The SSL configuration, or {@code null} for the one of the JVM
+         * @return This builder
+         */
+        public Builder setSsl(@Nullable SslConfiguration ssl) {
+            this.ssl = ssl;
+            return this;
+        }
+
+        /**
          * Sets the username to use as credentials, along with the password.
          *
          * @param user The username, or {@code null} for none
@@ -283,6 +301,7 @@ public class ElasticsearchAppender extends AbstractLogDeliveryAppender<Elasticse
                     .indexSuffix(toFormatter(indexSuffix))
                     .url(url)
                     .urlTrusted(urlTrusted)
+                    .ssl(ssl)
                     .user(user)
                     .password(password)
                     .apiKey(apiKey)

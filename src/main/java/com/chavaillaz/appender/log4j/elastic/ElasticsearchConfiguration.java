@@ -6,6 +6,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 
+import org.apache.logging.log4j.core.net.ssl.SslConfiguration;
 import org.jspecify.annotations.Nullable;
 
 import com.chavaillaz.appender.DeliveryOptions;
@@ -113,6 +114,17 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
     }
 
     /**
+     * Gets the certificates to trust rather than those of the JVM, and the one to present to Elasticsearch, if any.
+     * The host name is verified whatever this configuration says of it. Not used at all when any certificate is
+     * trusted.
+     *
+     * @return The SSL configuration, or {@code null} for the one of the JVM
+     */
+    public @Nullable SslConfiguration getSsl() {
+        return settings.ssl;
+    }
+
+    /**
      * Gets the username to use as credentials, along with the password, unless an API key is set.
      *
      * @return The username, or {@code null} for none
@@ -194,8 +206,8 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
      */
     private List<@Nullable Object> values() {
         return Arrays.asList(settings.application, settings.host, settings.environment, settings.index,
-                describe(settings.indexSuffix), settings.url, settings.urlTrusted, settings.user, settings.password,
-                settings.apiKey, settings.deliveryOptions);
+                describe(settings.indexSuffix), settings.url, settings.urlTrusted, describe(settings.ssl),
+                settings.user, settings.password, settings.apiKey, settings.deliveryOptions);
     }
 
     /**
@@ -212,8 +224,20 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
     }
 
     /**
-     * Lists every setting with its value, but the password, the API key and the credentials an address may hold by
-     * mistake, which a log printing the configuration would otherwise give away.
+     * Lists what an SSL configuration is made of, two equal ones having different hash codes.
+     *
+     * @param ssl The SSL configuration, or {@code null} for the one of the JVM
+     * @return The values to compare the SSL configuration by
+     */
+    private static List<@Nullable Object> describe(@Nullable SslConfiguration ssl) {
+        return ssl == null ? List.of() : Arrays.asList(ssl.getProtocol(), ssl.isVerifyHostName(),
+                ssl.getKeyStoreConfig(), ssl.getTrustStoreConfig());
+    }
+
+    /**
+     * Lists every setting with its value, but the SSL configuration, which has no readable text, and the password, the
+     * API key and the credentials an address may hold by mistake, which a log printing the configuration would
+     * otherwise give away.
      *
      * @return The settings, as {@code ElasticsearchConfiguration[application=myApplication, ...]}
      */
@@ -243,6 +267,7 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
         private @Nullable DateTimeFormatter indexSuffix;
         private String url;
         private boolean urlTrusted;
+        private @Nullable SslConfiguration ssl;
         private @Nullable String user;
         private @Nullable String password;
         private @Nullable String apiKey;
@@ -265,6 +290,7 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
             this.indexSuffix = builder.indexSuffix;
             this.url = builder.url;
             this.urlTrusted = builder.urlTrusted;
+            this.ssl = builder.ssl;
             this.user = builder.user;
             this.password = builder.password;
             this.apiKey = builder.apiKey;
@@ -346,6 +372,19 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
          */
         public ElasticsearchConfigurationBuilder urlTrusted(boolean urlTrusted) {
             this.urlTrusted = urlTrusted;
+            return this;
+        }
+
+        /**
+         * Sets the certificates to trust rather than those of the JVM, and the one to present to Elasticsearch, if
+         * any. The host name is verified whatever this configuration says of it. Not used at all when any certificate
+         * is trusted.
+         *
+         * @param ssl The SSL configuration, or {@code null} for the one of the JVM
+         * @return This builder
+         */
+        public ElasticsearchConfigurationBuilder ssl(@Nullable SslConfiguration ssl) {
+            this.ssl = ssl;
             return this;
         }
 

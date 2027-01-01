@@ -146,6 +146,27 @@ before 4.0 trusted any certificate, and version 4.0 did not check that host, bec
 (CVE-2026-71290): a node whose certificate does not name the host of `Url` is now refused, and needs one that
 does, or `UrlTrusted`.
 
+The JVM does not know the authority Elasticsearch creates on its first start, `config/certs/http_ca.crt`, nor the
+one of a company. Put its certificate in a file of its own, which the `Ssl` element of Log4j2 then names:
+
+```shell
+keytool -importcert -noprompt -alias elasticsearch -file http_ca.crt \
+        -keystore elasticsearch.p12 -storetype PKCS12 -storepass changeit
+```
+
+```xml
+<ElasticsearchAppender name="ElasticSearch" Url="https://localhost:9200">
+    <Ssl>
+        <TrustStore location="/etc/myApplication/elasticsearch.p12" password="changeit" type="PKCS12"/>
+    </Ssl>
+</ElasticsearchAppender>
+```
+
+The appender then trusts the certificates of that file alone, and the rest of the application those of the JVM as
+before. A `KeyStore` in the same element holds the certificate the appender presents, where Elasticsearch asks for
+one. The host is verified whatever the `verifyHostName` of the element says, unless `UrlTrusted` is set, which wins
+over the element.
+
 ### Data streams
 
 The appender creates its documents rather than indexing them, as a data stream requires: `Index` names an index, an
