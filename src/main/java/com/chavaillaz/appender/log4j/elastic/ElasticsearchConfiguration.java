@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Optional;
 
 import org.apache.logging.log4j.core.net.ssl.SslConfiguration;
+import org.apache.logging.log4j.core.util.NetUtils;
 import org.jspecify.annotations.Nullable;
 
 import com.chavaillaz.appender.DeliveryOptions;
@@ -34,17 +35,24 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
     private final ElasticsearchConfigurationBuilder settings;
 
     /**
+     * The name of the host, the one of the machine only being looked up when none is set, as this can take seconds.
+     */
+    private final String host;
+
+    /**
      * Creates the configuration a builder describes.
      *
      * @param builder The builder holding the settings, copied as it may change afterwards
      */
     private ElasticsearchConfiguration(ElasticsearchConfigurationBuilder builder) {
         this.settings = new ElasticsearchConfigurationBuilder(builder);
+        this.host = builder.host != null ? builder.host : NetUtils.getLocalHostname();
     }
 
     /**
-     * Creates a builder, with the index {@code ha} and the delivery options {@link #DEFAULT_DELIVERY_OPTIONS}
-     * unless set, every other setting unset.
+     * Creates a builder, with the defaults of the appender: the application {@code unknown}, the name of the machine
+     * as the host, the environment {@code local}, the index {@code ha} and the delivery options
+     * {@link #DEFAULT_DELIVERY_OPTIONS}, every other setting unset.
      *
      * @return The new builder
      */
@@ -58,7 +66,8 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
      * @return The new builder
      */
     public ElasticsearchConfigurationBuilder toBuilder() {
-        return new ElasticsearchConfigurationBuilder(settings);
+        // With the host looked up when none was set, for its copies to name the same one
+        return new ElasticsearchConfigurationBuilder(settings).host(host);
     }
 
     @Override
@@ -68,7 +77,7 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
 
     @Override
     public String getHost() {
-        return settings.host;
+        return host;
     }
 
     @Override
@@ -97,9 +106,9 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
     /**
      * Gets the address of Elasticsearch, in the format {@code scheme://host:port}.
      *
-     * @return The address
+     * @return The address, or {@code null} for none, as only a delivery given its client can do without
      */
-    public String getUrl() {
+    public @Nullable String getUrl() {
         return settings.url;
     }
 
@@ -205,7 +214,7 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
      * @return The value of every setting
      */
     private List<@Nullable Object> values() {
-        return Arrays.asList(settings.application, settings.host, settings.environment, settings.index,
+        return Arrays.asList(settings.application, host, settings.environment, settings.index,
                 describe(settings.indexSuffix), settings.url, settings.urlTrusted, describe(settings.ssl),
                 settings.user, settings.password, settings.apiKey, settings.deliveryOptions);
     }
@@ -244,7 +253,7 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
     @Override
     public String toString() {
         return "ElasticsearchConfiguration[application=" + settings.application
-                + ", host=" + settings.host
+                + ", host=" + host
                 + ", environment=" + settings.environment
                 + ", index=" + settings.index
                 + ", indexSuffix=" + settings.indexSuffix
@@ -260,12 +269,12 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
      */
     public static final class ElasticsearchConfigurationBuilder {
 
-        private String application;
-        private String host;
-        private String environment;
+        private String application = "unknown";
+        private @Nullable String host;
+        private String environment = "local";
         private String index = "ha";
         private @Nullable DateTimeFormatter indexSuffix;
-        private String url;
+        private @Nullable String url;
         private boolean urlTrusted;
         private @Nullable SslConfiguration ssl;
         private @Nullable String user;
@@ -309,7 +318,7 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
         }
 
         /**
-         * Sets the name of the host on which the application is running.
+         * Sets the name of the host on which the application is running, the one of the machine unless set.
          *
          * @param host The host name
          * @return This builder
@@ -353,12 +362,12 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
         }
 
         /**
-         * Sets the address of Elasticsearch.
+         * Sets the address of Elasticsearch, {@code null} for none.
          *
          * @param url The address, in the format {@code scheme://host:port}
          * @return This builder
          */
-        public ElasticsearchConfigurationBuilder url(String url) {
+        public ElasticsearchConfigurationBuilder url(@Nullable String url) {
             this.url = url;
             return this;
         }

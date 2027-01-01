@@ -77,8 +77,12 @@ public final class ElasticsearchUtils {
      * @return The Elasticsearch client with the given configuration
      */
     static ElasticsearchAsyncClient createClient(ElasticsearchConfiguration configuration, Consumer<Thread> threads) {
+        String url = configuration.getUrl();
+        if (url == null) {
+            throw new IllegalArgumentException("No URL of Elasticsearch provided");
+        }
         DeliveryOptions options = configuration.getDeliveryOptions();
-        Rest5ClientBuilder builder = createClientBuilder(configuration.getUrl(),
+        Rest5ClientBuilder builder = createClientBuilder(url,
                 createTlsStrategy(configuration.isUrlTrusted() ? createPermissiveContext() : null,
                         configuration.getSsl()),
                 Math.max(options.maxConcurrentTransmissions(), DEFAULT_MAX_CONN_PER_ROUTE),

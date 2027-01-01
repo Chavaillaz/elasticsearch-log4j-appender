@@ -121,6 +121,24 @@ class ElasticsearchConfigurationTest {
     }
 
     @Test
+    @DisplayName("Starts from the same settings as an appender")
+    void testDefaultsAreThoseOfAnAppender() {
+        // Given: an appender of which only the name is set
+        ElasticsearchConfiguration expected = ElasticsearchAppender.builder()
+                .setName("appender")
+                .build()
+                .getLogConfiguration();
+
+        // When: a configuration of which nothing is set
+        ElasticsearchConfiguration configuration = ElasticsearchConfiguration.builder().build();
+
+        // Then
+        assertThat(configuration).isEqualTo(expected);
+        assertThat(configuration.getApplication()).isEqualTo("unknown");
+        assertThat(configuration.getEnvironment()).isEqualTo("local");
+    }
+
+    @Test
     @DisplayName("Keeps the host name it is given")
     void testHostNameSetIsKept() {
         // Given
