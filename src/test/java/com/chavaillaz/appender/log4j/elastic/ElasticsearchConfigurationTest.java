@@ -319,6 +319,20 @@ class ElasticsearchConfigurationTest {
     }
 
     @Test
+    @DisplayName("Stays as it is built when its builder changes afterwards")
+    void testConfigurationIgnoresItsBuilderOnceBuilt() {
+        // Given
+        ElasticsearchConfiguration.ElasticsearchConfigurationBuilder builder = ElasticsearchConfiguration.builder().index("logs");
+        ElasticsearchConfiguration configuration = builder.build();
+
+        // When
+        builder.index("other");
+
+        // Then
+        assertThat(configuration.getIndex()).isEqualTo("logs");
+    }
+
+    @Test
     @DisplayName("Lists its settings when printed, without the password or the API key")
     void testToStringLeavesTheCredentialsOut() {
         // When

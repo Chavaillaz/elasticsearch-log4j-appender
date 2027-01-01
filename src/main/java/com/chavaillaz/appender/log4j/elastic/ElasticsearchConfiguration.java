@@ -4,7 +4,6 @@ import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 
 import org.jspecify.annotations.Nullable;
@@ -28,35 +27,18 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
             .maxRequestBytes(5L * 1024 * 1024)
             .build();
 
-    private final String application;
-    private final String host;
-    private final String environment;
-    private final String index;
-    private final @Nullable DateTimeFormatter indexSuffix;
-    private final String url;
-    private final boolean urlTrusted;
-    private final @Nullable String user;
-    private final @Nullable String password;
-    private final @Nullable String apiKey;
-    private final DeliveryOptions deliveryOptions;
+    /**
+     * The settings, in a builder nothing else holds, which keeps them from changing.
+     */
+    private final ElasticsearchConfigurationBuilder settings;
 
     /**
      * Creates the configuration a builder describes.
      *
-     * @param builder The builder holding the settings
+     * @param builder The builder holding the settings, copied as it may change afterwards
      */
     private ElasticsearchConfiguration(ElasticsearchConfigurationBuilder builder) {
-        this.application = builder.application;
-        this.host = builder.host;
-        this.environment = builder.environment;
-        this.index = builder.index;
-        this.indexSuffix = builder.indexSuffix;
-        this.url = builder.url;
-        this.urlTrusted = builder.urlTrusted;
-        this.user = builder.user;
-        this.password = builder.password;
-        this.apiKey = builder.apiKey;
-        this.deliveryOptions = builder.deliveryOptions;
+        this.settings = new ElasticsearchConfigurationBuilder(builder);
     }
 
     /**
@@ -75,22 +57,22 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
      * @return The new builder
      */
     public ElasticsearchConfigurationBuilder toBuilder() {
-        return new ElasticsearchConfigurationBuilder(this);
+        return new ElasticsearchConfigurationBuilder(settings);
     }
 
     @Override
     public String getApplication() {
-        return application;
+        return settings.application;
     }
 
     @Override
     public String getHost() {
-        return host;
+        return settings.host;
     }
 
     @Override
     public String getEnvironment() {
-        return environment;
+        return settings.environment;
     }
 
     /**
@@ -99,7 +81,7 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
      * @return The index name
      */
     public String getIndex() {
-        return index;
+        return settings.index;
     }
 
     /**
@@ -108,7 +90,7 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
      * @return The suffix, or {@code null} for none
      */
     public @Nullable DateTimeFormatter getIndexSuffix() {
-        return indexSuffix;
+        return settings.indexSuffix;
     }
 
     /**
@@ -117,7 +99,7 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
      * @return The address
      */
     public String getUrl() {
-        return url;
+        return settings.url;
     }
 
     /**
@@ -127,7 +109,7 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
      * @return {@code true} to trust any certificate
      */
     public boolean isUrlTrusted() {
-        return urlTrusted;
+        return settings.urlTrusted;
     }
 
     /**
@@ -136,7 +118,7 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
      * @return The username, or {@code null} for none
      */
     public @Nullable String getUser() {
-        return user;
+        return settings.user;
     }
 
     /**
@@ -145,7 +127,7 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
      * @return The password, or {@code null} for none
      */
     public @Nullable String getPassword() {
-        return password;
+        return settings.password;
     }
 
     /**
@@ -154,12 +136,12 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
      * @return The API key, or {@code null} for none
      */
     public @Nullable String getApiKey() {
-        return apiKey;
+        return settings.apiKey;
     }
 
     @Override
     public DeliveryOptions getDeliveryOptions() {
-        return deliveryOptions;
+        return settings.deliveryOptions;
     }
 
     /**
@@ -182,10 +164,10 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
      * @return The computed index name
      */
     public String generateIndexName(@Nullable OffsetDateTime dateTime) {
-        if (dateTime != null && indexSuffix != null) {
-            return index + dateTime.format(indexSuffix);
+        if (dateTime != null && settings.indexSuffix != null) {
+            return settings.index + dateTime.format(settings.indexSuffix);
         } else {
-            return index;
+            return settings.index;
         }
     }
 
@@ -197,24 +179,23 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
      */
     @Override
     public boolean equals(@Nullable Object other) {
-        return other instanceof ElasticsearchConfiguration configuration
-                && urlTrusted == configuration.urlTrusted
-                && Objects.equals(application, configuration.application)
-                && Objects.equals(host, configuration.host)
-                && Objects.equals(environment, configuration.environment)
-                && Objects.equals(index, configuration.index)
-                && describe(indexSuffix).equals(describe(configuration.indexSuffix))
-                && Objects.equals(url, configuration.url)
-                && Objects.equals(user, configuration.user)
-                && Objects.equals(password, configuration.password)
-                && Objects.equals(apiKey, configuration.apiKey)
-                && Objects.equals(deliveryOptions, configuration.deliveryOptions);
+        return other instanceof ElasticsearchConfiguration configuration && values().equals(configuration.values());
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(application, host, environment, index, describe(indexSuffix), url, urlTrusted, user,
-                password, apiKey, deliveryOptions);
+        return values().hashCode();
+    }
+
+    /**
+     * Lists what two configurations are compared by.
+     *
+     * @return The value of every setting
+     */
+    private List<@Nullable Object> values() {
+        return Arrays.asList(settings.application, settings.host, settings.environment, settings.index,
+                describe(settings.indexSuffix), settings.url, settings.urlTrusted, settings.user, settings.password,
+                settings.apiKey, settings.deliveryOptions);
     }
 
     /**
@@ -238,15 +219,15 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
      */
     @Override
     public String toString() {
-        return "ElasticsearchConfiguration[application=" + application
-                + ", host=" + host
-                + ", environment=" + environment
-                + ", index=" + index
-                + ", indexSuffix=" + indexSuffix
-                + ", url=" + String.valueOf(url).replaceFirst("^.*@", "*****@")
-                + ", urlTrusted=" + urlTrusted
-                + ", user=" + user
-                + ", deliveryOptions=" + deliveryOptions + "]";
+        return "ElasticsearchConfiguration[application=" + settings.application
+                + ", host=" + settings.host
+                + ", environment=" + settings.environment
+                + ", index=" + settings.index
+                + ", indexSuffix=" + settings.indexSuffix
+                + ", url=" + String.valueOf(settings.url).replaceFirst("^.*@", "*****@")
+                + ", urlTrusted=" + settings.urlTrusted
+                + ", user=" + settings.user
+                + ", deliveryOptions=" + settings.deliveryOptions + "]";
     }
 
     /**
@@ -272,23 +253,22 @@ public final class ElasticsearchConfiguration implements LogConfiguration {
         }
 
         /**
-         * Creates a builder starting from the settings of a configuration, for
-         * {@link ElasticsearchConfiguration#toBuilder()}.
+         * Creates a builder starting from the settings of another one.
          *
-         * @param configuration The configuration to start from
+         * @param builder The builder to copy
          */
-        private ElasticsearchConfigurationBuilder(ElasticsearchConfiguration configuration) {
-            this.application = configuration.application;
-            this.host = configuration.host;
-            this.environment = configuration.environment;
-            this.index = configuration.index;
-            this.indexSuffix = configuration.indexSuffix;
-            this.url = configuration.url;
-            this.urlTrusted = configuration.urlTrusted;
-            this.user = configuration.user;
-            this.password = configuration.password;
-            this.apiKey = configuration.apiKey;
-            this.deliveryOptions = configuration.deliveryOptions;
+        private ElasticsearchConfigurationBuilder(ElasticsearchConfigurationBuilder builder) {
+            this.application = builder.application;
+            this.host = builder.host;
+            this.environment = builder.environment;
+            this.index = builder.index;
+            this.indexSuffix = builder.indexSuffix;
+            this.url = builder.url;
+            this.urlTrusted = builder.urlTrusted;
+            this.user = builder.user;
+            this.password = builder.password;
+            this.apiKey = builder.apiKey;
+            this.deliveryOptions = builder.deliveryOptions;
         }
 
         /**
