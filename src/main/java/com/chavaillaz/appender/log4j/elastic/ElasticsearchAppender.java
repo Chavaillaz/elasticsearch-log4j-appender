@@ -136,8 +136,9 @@ public class ElasticsearchAppender extends AbstractLogDeliveryAppender<Elasticse
         }
 
         /**
-         * The address of Elasticsearch, in the format {@code scheme://host:port}, which the appender requires. It is
-         * refused with credentials, which go to the user and the password, or to the API key.
+         * The address of Elasticsearch, which the appender requires, in the format {@code scheme://host:port}, followed
+         * by the path a proxy serves it under, if any. It is refused with credentials, which go to the user and the
+         * password, or to the API key.
          *
          * @return The address, or {@code null} while it is not set
          */
@@ -209,7 +210,8 @@ public class ElasticsearchAppender extends AbstractLogDeliveryAppender<Elasticse
         /**
          * Sets the address of Elasticsearch.
          *
-         * @param url The address, in the format {@code scheme://host:port}
+         * @param url The address, in the format {@code scheme://host:port}, followed by the path a proxy serves it
+         *            under, if any
          * @return This builder
          */
         public Builder setUrl(String url) {

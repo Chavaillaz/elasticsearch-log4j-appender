@@ -86,7 +86,7 @@ In the Log4j configuration file, add a new appender `ElasticsearchAppender` usin
 | Converter                  | `[...].DefaultLogConverter` | The class converting logging events into key/value documents, built through its public constructor taking the configuration.              |
 | Index                      | `ha`                        | The name of the Elasticsearch index, alias or data stream to which the documents are sent.                                                |
 | IndexSuffix                | -                           | The suffix added to the index name, the date of each event in a format pattern suitable for `DateTimeFormatter`.                          |
-| Url                        | -                           | The address of Elasticsearch in the format `scheme://host:port`, without credentials, which go to `User` and `Password`, or `ApiKey`.     |
+| Url                        | -                           | The address of Elasticsearch in the format `scheme://host:port/path`, the path a proxy serves it under if any, without credentials.       |
 | UrlTrusted                 | `false`                     | The flag to trust any certificate Elasticsearch presents over HTTPS, a self-signed one for instance, without verifying its host name.     |
 | User                       | -                           | The username to use as credentials to access Elasticsearch.                                                                               |
 | Password                   | -                           | The password to use as credentials to access Elasticsearch.                                                                               |
